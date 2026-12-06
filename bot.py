@@ -275,6 +275,10 @@ def self_test(cfg: Config) -> None:
         f"  Agent       : {'on (fallback on stuck page)' if cfg.agent_enabled else 'OFF'} "
         f"(model={cfg.agent_model}, max_steps={cfg.agent_max_steps}, max_seconds={cfg.agent_max_seconds})"
     )
+    print(
+        f"  WhatsApp    : {'on' if cfg.whatsapp_enabled else 'OFF'} "
+        f"(provider={cfg.whatsapp_provider}, phone={'set' if cfg.whatsapp_phone else 'not set'})"
+    )
     print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
     if cfg.jitter_seconds:
         print(f"  Jitter      : +0-{cfg.jitter_seconds}s random delay per check")

@@ -1,4 +1,4 @@
-"""Email notifications via SMTP (works with Gmail App Passwords etc.)."""
+"""Notifications: email via SMTP + optional WhatsApp mirror of every alert."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from email.message import EmailMessage
 
 from .config import Config
 from .logger import get_logger
+from .whatsapp import WhatsAppSender
 
 log = get_logger()
 
@@ -14,12 +15,15 @@ log = get_logger()
 class Notifier:
     def __init__(self, cfg: Config):
         self.cfg = cfg
+        self.whatsapp = WhatsAppSender(cfg)
         self.enabled = (
             cfg.email_enabled
             and bool(cfg.email_sender)
             and bool(cfg.email_recipient)
             and bool(cfg.email_password)
         )
+        if self.whatsapp.enabled:
+            log.info("WhatsApp alerts enabled (provider: %s).", self.whatsapp.provider)
         if cfg.email_enabled and not self.enabled:
             log.warning(
                 "Email notifications requested but sender/recipient/password "
@@ -28,27 +32,32 @@ class Notifier:
             )
 
     def send(self, subject: str, body: str) -> bool:
-        """Send an email. Returns True on success, False otherwise."""
+        """Fan out to email AND WhatsApp. Returns True if at least one channel succeeded."""
+        email_ok = False
         if not self.enabled:
             log.info("[email disabled] %s — %s", subject, body.replace("\n", " | "))
-            return False
+        else:
+            msg = EmailMessage()
+            msg["Subject"] = subject
+            msg["From"] = self.cfg.email_sender
+            msg["To"] = self.cfg.email_recipient
+            msg.set_content(body)
+            try:
+                with smtplib.SMTP(self.cfg.smtp_host, self.cfg.smtp_port, timeout=30) as smtp:
+                    smtp.starttls()
+                    smtp.login(self.cfg.email_sender, self.cfg.email_password)
+                    smtp.send_message(msg)
+                log.info("Email sent: %s", subject)
+                email_ok = True
+            except Exception as exc:  # noqa: BLE001 - never crash the bot over email
+                log.error("Failed to send email (%s): %s", subject, exc)
 
-        msg = EmailMessage()
-        msg["Subject"] = subject
-        msg["From"] = self.cfg.email_sender
-        msg["To"] = self.cfg.email_recipient
-        msg.set_content(body)
+        wa_ok = False
+        if self.whatsapp.enabled:
+            wa_text = f"*{subject}*\n{body}"
+            wa_ok = self.whatsapp.send(wa_text)
 
-        try:
-            with smtplib.SMTP(self.cfg.smtp_host, self.cfg.smtp_port, timeout=30) as smtp:
-                smtp.starttls()
-                smtp.login(self.cfg.email_sender, self.cfg.email_password)
-                smtp.send_message(msg)
-            log.info("Email sent: %s", subject)
-            return True
-        except Exception as exc:  # noqa: BLE001 - never crash the bot over email
-            log.error("Failed to send email (%s): %s", subject, exc)
-            return False
+        return email_ok or wa_ok
 
     # --- Convenience wrappers -------------------------------------------------
 

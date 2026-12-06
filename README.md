@@ -131,6 +131,65 @@ agent:
 ```
 Uses the same `GEMINI_API_KEY` as the vision watcher.
 
+## WhatsApp alerts (optional)
+
+Every alert the bot emails (slot booked, hold expiring, captcha/session problem,
+error, Gemini agent done/stopped) is **mirrored to WhatsApp**. Pick one provider:
+
+| Provider | Cost | Setup |
+|---|---|---|
+| **callmebot** | Free (personal use) | Add the CallMeBot number to your contacts → send it `I allow callmebot to send me messages` → it replies with your apikey → put it in `.env` / GUI. NOTE: the free bot is often at capacity; retry later. |
+| **twilio** | Twilio account; Sandbox is free with a join code | Enable WhatsApp Sandbox → join code from your phone → set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` in `.env`. |
+| **meta** | Official WhatsApp Cloud API; free test tier | developers.facebook.com → create app → add WhatsApp product → get token + phone number id → `WHATSAPP_META_TOKEN`, `WHATSAPP_META_PHONE_NUMBER_ID` in `.env`. |
+| **webhook** | Whatever hosts the endpoint | POSTS `{"text": "..."}` to your URL — great for IFTTT/Make/n8n bridging into anything else. `WHATSAPP_WEBHOOK_URL` in `.env`. |
+
+Enable it in the GUI (Settings → WhatsApp → fill your provider row →
+**Send test WhatsApp**) or in `config.yaml`:
+```yaml
+whatsapp:
+  enabled: true
+  provider: "callmebot"   # callmebot | twilio | meta | webhook
+  phone: "+9198XXXXXXXX"  # your WhatsApp number with country code
+```
+Secrets stay in `.env` — never in `config.yaml` or git.
+
+## How do I know it works? (testing & rollout)
+
+Nobody can fake a real slot booking on demand — the honest way to verify this bot is a
+staged rollout on your PC:
+
+1. **Unit tests** — `python tests/test_core.py` (29 checks: scheduling math, config
+   validation, calendar date parsing, settings/.env roundtrip, both Gemini guardrails,
+   WhatsApp dispatch). Pass/fail tells you the code is sound. ✅ already green.
+2. **`python bot.py --self-test`** — config loads, check times computed, Gemini key
+   detected, WhatsApp/agent settings shown. No network calls.
+3. **`python bot.py --check-only`** — log in, one real check against the live portal,
+   then exit. You SEE whether navigation + calendar scan works on the real site, and
+   what the bot found.
+4. **Dry run** — set `dry_run: true` (GUI checkbox): the bot does everything except
+   clicking *Submit* — you get the full flow (login → navigate → scan calendar → decide)
+   with zero risk of booking the wrong thing. Watch logs + `screenshots/`.
+5. **Test notifications** — "Send test email" / "Send test WhatsApp" / "Test Gemini key"
+   buttons in the GUI.
+6. **Live run** — flip dry_run off. Leave it on the `:26/:30` schedule; verification =
+   the confirmation screenshot (`screenshots/booking_result_*.png`) + the alert email /
+   WhatsApp + the appointment simply being shown on the portal dashboard.
+7. **First booking** — treat the first real booking as a supervised test: watch the
+   window, verify the date/consulate on the portal immediately after, keep the
+   confirmation screenshot.
+
+What "works" means here: the bot reliably *detects and books* a slot when one exists,
+and *tells you* otherwise. The uncontrollable part is slot supply — no bot can
+guarantee interview inventory appears for your consulate.
+
+## "Does it look at my whole screen?" — No, only the browser page
+
+Every screenshot the bot takes (vision watcher, heartbeat, agent, failure artifacts) is
+a **page-viewport capture of the single tab the bot controls** via Playwright. It never
+sees your desktop, other tabs, other windows, your taskbar, downloads or notifications.
+The Gemini agent likewise clicks only inside that one page, and navigation is locked to
+your portal domain. Your password is never typed by the bot — you log in manually.
+
 ## The easiest way: the GUI
 
 ```bash
@@ -262,6 +321,7 @@ src/
   config.py          load/validate config.yaml + .env overrides
   scheduler.py       next :26/:30 check time math
   settings_io.py     GUI/test-shared: config + .env read/write (pure, no tkinter)
+  whatsapp.py        WhatsApp mirror of alerts (callmebot / twilio / meta / webhook)
   vision.py          optional Gemini vision watcher (classify screen → alert)
   agent.py           optional bounded Gemini Computer-Use agent (screen → action loop)
   ustraveldocs.py    login detection, navigation, calendar scan, booking, 1h-hold detection

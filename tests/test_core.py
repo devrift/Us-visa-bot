@@ -20,6 +20,7 @@ from src.agent import AgentGuard, AgentGuardError, domains_from_base_url, safety
 from src.config import load_config
 from src.ustraveldocs import parse_any_date
 from src.vision import VisionWatcher, _parse_response
+from src.whatsapp import WhatsAppSender, build_callmebot_url
 
 
 def check(cond: bool, label: str) -> None:
@@ -312,6 +313,76 @@ def test_safety_decision_extraction():
     print("  ok — safety_decision extraction (require_confirmation detected)")
 
 
+def test_whatsapp_builders_and_dispatch():
+    import os
+    from types import SimpleNamespace
+
+    url = build_callmebot_url("+919876543210", "ABC123", "hello world")
+    assert url.startswith("https://api.callmebot.com/whatsapp.php?")
+    assert "phone=%2B919876543210" in url
+    assert "apikey=ABC123" in url and "hello+world" in url
+    print("  ok — callmebot URL builder")
+
+    touched = ["WHATSAPP_CALLMEBOT_APIKEY", "WHATSAPP_WEBHOOK_URL",
+               "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM"]
+    saved = {k: os.environ.get(k) for k in touched}
+    try:
+        calls = []
+
+        def fake_get(u):
+            calls.append(("get", u, None))
+            return (200, "Message Queued")
+
+        def fake_post(u, **kw):
+            calls.append(("post", u, kw))
+            return (200, "{}")
+
+        # --- callmebot path
+        os.environ["WHATSAPP_CALLMEBOT_APIKEY"] = "KEY123"
+        cfg = SimpleNamespace(whatsapp_enabled=True, whatsapp_provider="callmebot",
+                              whatsapp_phone="+919876543210")
+        assert WhatsAppSender(cfg, http_get=fake_get, http_post=fake_post).send("hi") is True
+        assert calls[0][0] == "get" and "apikey=KEY123" in calls[0][1]
+        print("  ok — callmebot dispatch")
+
+        # --- webhook path
+        calls.clear()
+        os.environ["WHATSAPP_WEBHOOK_URL"] = "https://hooks.example.com/visa"
+        cfg = SimpleNamespace(whatsapp_enabled=True, whatsapp_provider="webhook", whatsapp_phone="")
+        assert WhatsAppSender(cfg, http_get=fake_get, http_post=fake_post).send("bot says hi") is True
+        kind, u, kw = calls[0]
+        assert kind == "post" and u == "https://hooks.example.com/visa"
+        assert kw["json_body"] == {"text": "bot says hi"}
+        print("  ok — webhook provider")
+
+        # --- twilio path
+        calls.clear()
+        os.environ["TWILIO_ACCOUNT_SID"] = "AC123"
+        os.environ["TWILIO_AUTH_TOKEN"] = "tok"
+        os.environ["TWILIO_WHATSAPP_FROM"] = "whatsapp:+14155238886"
+        cfg = SimpleNamespace(whatsapp_enabled=True, whatsapp_provider="twilio",
+                              whatsapp_phone="+919876543210")
+        assert WhatsAppSender(cfg, http_get=fake_get, http_post=fake_post).send("hey") is True
+        kind, u, kw = calls[0]
+        assert "AC123" in u and kw["auth"] == ("AC123", "tok")
+        assert b"To=whatsapp%3A%2B919876543210" in kw["data"]
+        print("  ok — twilio provider")
+
+        # --- disabled sender makes zero network calls
+        calls.clear()
+        cfg = SimpleNamespace(whatsapp_enabled=False, whatsapp_provider="callmebot",
+                              whatsapp_phone="+1")
+        assert WhatsAppSender(cfg, http_get=fake_get, http_post=fake_post).send("hi") is False
+        assert calls == []
+        print("  ok — disabled sender makes no network calls")
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 if __name__ == "__main__":
     test_next_check_time()
     test_upcoming_checks()
@@ -327,4 +398,5 @@ if __name__ == "__main__":
     test_agent_settings_roundtrip()
     test_agent_defaults_in_repo_config()
     test_safety_decision_extraction()
+    test_whatsapp_builders_and_dispatch()
     print("\nAll tests passed.")

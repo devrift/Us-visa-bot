@@ -295,6 +295,64 @@ class VisaBotGUI:
         ebtn.pack(fill=tk.X, padx=10, pady=(0, 8))
         ttk.Button(ebtn, text="Send test email", command=self._send_test_email).pack(side=tk.LEFT)
 
+        # --- WhatsApp ---------------------------------------------------------
+        wf = ttk.LabelFrame(body, text="WhatsApp alerts (optional) — mirrors every email alert to your phone")
+        wf.pack(fill=tk.X, **pad)
+        ttk.Label(
+            wf,
+            text="Secrets are stored in .env — fill only the row for YOUR provider, leave the rest blank.\n"
+                 "callmebot: free, personal use (add their bot number to contacts, send it\n"
+                 "  'I allow callmebot to send me messages', paste the apikey it replies with).\n"
+                 "twilio: WhatsApp Sandbox (free, join code) or a paid sender.\n"
+                 "meta: official WhatsApp Cloud API (needs a Meta app + phone number id).\n"
+                 "webhook: any HTTP endpoint — gets POST {\"text\": \"...\"} (IFTTT/Make/n8n).",
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10, pady=(6, 2))
+        self.whatsapp_enabled_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            wf, text="Enable WhatsApp alerts",
+            variable=self.whatsapp_enabled_var,
+        ).pack(anchor=tk.W, padx=10, pady=(0, 4))
+        wrow = ttk.Frame(wf)
+        wrow.pack(fill=tk.X, padx=10, pady=2)
+        ttk.Label(wrow, text="Provider:").pack(side=tk.LEFT)
+        self.whatsapp_provider_var = tk.StringVar(value="callmebot")
+        ttk.Combobox(
+            wrow, textvariable=self.whatsapp_provider_var,
+            values=["callmebot", "twilio", "meta", "webhook"],
+            state="readonly", width=12,
+        ).pack(side=tk.LEFT, padx=6)
+        ttk.Label(wrow, text="Your number (with country code):").pack(side=tk.LEFT, padx=(18, 0))
+        self.whatsapp_phone_var = tk.StringVar()
+        ttk.Entry(wrow, textvariable=self.whatsapp_phone_var, width=20).pack(side=tk.LEFT, padx=6)
+
+        wgrid = ttk.Frame(wf)
+        wgrid.pack(fill=tk.X, padx=10, pady=2)
+        self.wa_secret_vars: dict[str, object] = {}
+        wa_fields = [
+            ("WHATSAPP_CALLMEBOT_APIKEY", "callmebot apikey:", True),
+            ("TWILIO_ACCOUNT_SID", "twilio account SID:", False),
+            ("TWILIO_AUTH_TOKEN", "twilio auth token:", True),
+            ("TWILIO_WHATSAPP_FROM", "twilio from (whatsapp:+1…):", False),
+            ("WHATSAPP_META_TOKEN", "meta access token:", True),
+            ("WHATSAPP_META_PHONE_NUMBER_ID", "meta phone number id:", False),
+            ("WHATSAPP_WEBHOOK_URL", "webhook URL:", False),
+        ]
+        for i, (key, label, secret) in enumerate(wa_fields):
+            ttk.Label(wgrid, text=label).grid(row=i, column=0, sticky=tk.W, pady=1)
+            var = tk.StringVar()
+            self.wa_secret_vars[key] = var
+            ttk.Entry(
+                wgrid, textvariable=var, width=42,
+                show="*" if secret else "",
+            ).grid(row=i, column=1, sticky=tk.W, padx=6, pady=1)
+
+        wbtn = ttk.Frame(wf)
+        wbtn.pack(fill=tk.X, padx=10, pady=(2, 8))
+        ttk.Button(wbtn, text="Send test WhatsApp", command=self._send_test_whatsapp).pack(side=tk.LEFT)
+        self.whatsapp_status = tk.StringVar(value="")
+        ttk.Label(wbtn, textvariable=self.whatsapp_status, foreground="#0a0").pack(side=tk.LEFT, padx=8)
+
         # --- Save / validate -------------------------------------------------
         action = ttk.Frame(body)
         action.pack(fill=tk.X, **pad)
@@ -450,6 +508,44 @@ class VisaBotGUI:
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Visa Bot", f"Gemini test failed:\n{exc}")
 
+    def _send_test_whatsapp(self) -> None:
+        from tkinter import messagebox
+
+        try:
+            import os as _os
+            import types as _types
+
+            from src.whatsapp import WhatsAppSender
+
+            # Temporarily layer the form values over the saved .env values.
+            env = read_env(ENV_PATH)
+            for key, var in self.wa_secret_vars.items():
+                typed = var.get().strip()
+                if typed:
+                    _os.environ[key] = typed
+                elif env.get(key):
+                    _os.environ.setdefault(key, env[key])
+
+            saved_wa = (load_settings(CONFIG_PATH).get("whatsapp") or {})
+            cfg = _types.SimpleNamespace(
+                whatsapp_enabled=True,
+                whatsapp_provider=self.whatsapp_provider_var.get().strip() or "callmebot",
+                whatsapp_phone=self.whatsapp_phone_var.get().strip() or saved_wa.get("phone", ""),
+            )
+            ok = WhatsAppSender(cfg).send("[Visa Bot] Test WhatsApp — alerts are wired up ✓")
+            if ok:
+                self.whatsapp_status.set("WhatsApp OK ✓")
+                messagebox.showinfo("Visa Bot", "Test WhatsApp sent — check your phone.")
+            else:
+                self.whatsapp_status.set("WhatsApp failed")
+                messagebox.showwarning(
+                    "Visa Bot",
+                    "Sending failed — check the log on the Run tab and that your\n"
+                    "provider fields match .env (see README → WhatsApp).",
+                )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Visa Bot", f"Test WhatsApp failed:\n{exc}")
+
     def _send_test_email(self) -> None:
         from tkinter import messagebox
 
@@ -508,6 +604,9 @@ class VisaBotGUI:
             "agent_enabled": self.agent_enabled_var.get(),
             "agent_max_steps": self.agent_steps_var.get(),
             "agent_max_seconds": self.agent_seconds_var.get(),
+            "whatsapp_enabled": self.whatsapp_enabled_var.get(),
+            "whatsapp_provider": self.whatsapp_provider_var.get(),
+            "whatsapp_phone": self.whatsapp_phone_var.get(),
         }
         try:
             merged = apply_settings(load_settings(CONFIG_PATH), settings)
@@ -520,15 +619,19 @@ class VisaBotGUI:
         recipient = self.recipient_var.get().strip()
         pwd = self.password_var.get().strip()
         gemini = self.gemini_key_var.get().strip()
-        if sender or recipient or pwd or gemini:
+        wa_secrets = {k: v.get().strip() for k, v in self.wa_secret_vars.items()}
+        if sender or recipient or pwd or gemini or any(wa_secrets.values()):
             update_env(ENV_PATH, {
                 "EMAIL_SENDER": sender or None,  # type: ignore[dict-item]
                 "EMAIL_RECIPIENT": recipient or None,  # type: ignore[dict-item]
                 "EMAIL_PASSWORD": pwd or None,  # type: ignore[dict-item]
                 "GEMINI_API_KEY": gemini or None,  # type: ignore[dict-item]
+                **{k: (v or None) for k, v in wa_secrets.items()},  # type: ignore[dict-item]
             })
             self.password_var.set("")
             self.gemini_key_var.set("")
+            for var in self.wa_secret_vars.values():
+                var.set("")
 
         mins = ", ".join(f":{m:02d}" for m in merged["schedule"]["check_minutes"])
         self.save_status.set(f"Saved ✓  (checks hourly at {mins})")
@@ -571,6 +674,12 @@ class VisaBotGUI:
         self.agent_enabled_var.set(bool(ag.get("enabled", False)))
         self.agent_steps_var.set(str(ag.get("max_steps", 25)))
         self.agent_seconds_var.set(str(ag.get("max_seconds", 240)))
+        wa = cfg.get("whatsapp") or {}
+        self.whatsapp_enabled_var.set(bool(wa.get("enabled", False)))
+        self.whatsapp_provider_var.set(str(wa.get("provider", "callmebot")))
+        self.whatsapp_phone_var.set(str(wa.get("phone", "")))
+        if read_env(ENV_PATH).get("WHATSAPP_CALLMEBOT_APIKEY") or read_env(ENV_PATH).get("TWILIO_AUTH_TOKEN") or read_env(ENV_PATH).get("WHATSAPP_META_TOKEN") or read_env(ENV_PATH).get("WHATSAPP_WEBHOOK_URL"):
+            self.whatsapp_status.set("secrets saved in .env")
         env = read_env(ENV_PATH)
         self.sender_var.set(env.get("EMAIL_SENDER", ""))
         self.recipient_var.set(env.get("EMAIL_RECIPIENT", ""))

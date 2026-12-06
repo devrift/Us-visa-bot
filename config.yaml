@@ -124,3 +124,16 @@ email:
   recipient: ""
   # Password comes from .env -> EMAIL_PASSWORD
   # (for Gmail use an App Password, NOT your normal password)
+
+# ============================================================
+#  WHATSAPP ALERTS (optional) — every email alert is mirrored
+#  to WhatsApp. Secrets go in .env (see .env.example).
+# ============================================================
+whatsapp:
+  enabled: false          # flip to true after setting provider + .env secrets
+  # callmebot (free, personal use — bot often at capacity),
+  # twilio (WhatsApp Sandbox or paid), meta (official Cloud API),
+  # webhook (any HTTP endpoint, POSTs {"text": ...})
+  provider: "callmebot"
+  # Your WhatsApp number INCLUDING country code, e.g. +9198XXXXXXXX
+  phone: ""

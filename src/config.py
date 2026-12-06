@@ -118,6 +118,9 @@ class Config:
     agent_model: str
     agent_max_steps: int
     agent_max_seconds: int
+    whatsapp_enabled: bool
+    whatsapp_provider: str
+    whatsapp_phone: str
     profile_dir: str
     headless: bool
     email_enabled: bool
@@ -190,6 +193,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     vision_heartbeat = max(0, min(120, vision_heartbeat))
 
     ag = raw.get("agent", {}) or {}
+    wa = raw.get("whatsapp", {}) or {}
 
     def _clamp(value, default, lo, hi):
         try:
@@ -227,6 +231,9 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         agent_model=str(ag.get("model", "gemini-4-hydrogen")),
         agent_max_steps=agent_max_steps,
         agent_max_seconds=agent_max_seconds,
+        whatsapp_enabled=bool(wa.get("enabled", False)),
+        whatsapp_provider=str(wa.get("provider", "callmebot")).lower(),
+        whatsapp_phone=str(wa.get("phone", "")).strip(),
         profile_dir=str(
             os.environ.get("PROFILE_DIR", sess.get("profile_dir", "./profile"))
         ),

@@ -131,6 +131,20 @@ def apply_settings(raw: dict, s: dict) -> dict:
     em["enabled"] = bool(s.get("email_enabled", True))
     out["email"] = em
 
+    # WhatsApp mirror
+    if any(k in s for k in ("whatsapp_enabled", "whatsapp_provider", "whatsapp_phone")):
+        wa = dict(out.get("whatsapp") or {})
+        if "whatsapp_enabled" in s:
+            wa["enabled"] = bool(s.get("whatsapp_enabled"))
+        if "whatsapp_provider" in s:
+            provider = str(s.get("whatsapp_provider") or "callmebot").strip().lower()
+            if provider not in ("callmebot", "twilio", "meta", "webhook"):
+                raise ValueError(f"whatsapp provider {provider!r} — use callmebot, twilio, meta or webhook")
+            wa["provider"] = provider
+        if "whatsapp_phone" in s:
+            wa["phone"] = str(s.get("whatsapp_phone") or "").strip()
+        out["whatsapp"] = wa
+
     return out
 
 
@@ -170,7 +184,13 @@ def update_env(path: str | Path, values: dict[str, str]) -> None:
         "# Secrets for the US Visa Slot Bot — DO NOT COMMIT THIS FILE",
         "",
     ]
-    order = ["EMAIL_SENDER", "EMAIL_RECIPIENT", "EMAIL_PASSWORD", "GEMINI_API_KEY"]
+    order = [
+        "EMAIL_SENDER", "EMAIL_RECIPIENT", "EMAIL_PASSWORD", "GEMINI_API_KEY",
+        "WHATSAPP_CALLMEBOT_APIKEY",
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM",
+        "WHATSAPP_META_TOKEN", "WHATSAPP_META_PHONE_NUMBER_ID",
+        "WHATSAPP_WEBHOOK_URL",
+    ]
     emitted = set()
     for key in order:
         if key in merged:
