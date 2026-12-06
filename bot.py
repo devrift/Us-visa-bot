@@ -150,6 +150,29 @@ def run_agent_fallback(site: USTravelDocs, cfg: Config, notifier: Notifier) -> b
     return result.success
 
 
+def handle_unconfirmed(notifier: Notifier, slot) -> bool:
+    """Submit was clicked but confirmation wasn't detected.
+
+    Always stops the bot: retrying could double-book an appointment or,
+    worse, burn the paid second reschedule without the user's knowledge.
+    """
+    notifier.send(
+        f"[Visa Bot] URGENT: verify your {slot.section} appointment NOW",
+        f"The bot clicked Submit for a {slot.section} appointment at "
+        f"{slot.consulate} on {slot.day} — but the page never showed a "
+        "confirmation.\n\n"
+        "The bot is STOPPING so it cannot double-book or spend another "
+        "reschedule (the second one costs a new MRV fee).\n\n"
+        "OPEN THE PORTAL NOW and check your appointments. If nothing was "
+        "booked, simply run the bot again; if it booked, you're done.",
+    )
+    log.error(
+        "Booking outcome UNKNOWN for %s at %s — stopping to protect your slot.",
+        slot.day, slot.consulate,
+    )
+    return True
+
+
 def run_check(
     site: USTravelDocs,
     cfg: Config,
@@ -208,6 +231,8 @@ def run_check(
             consular_date - timedelta(days=gap - 1) if consular_date else None
         )
         slot = book_best_guarded(site, cfg, notifier, "ofc", watcher, before=before)
+        if slot and not slot.confirmed:
+            return handle_unconfirmed(notifier, slot)
         if slot:
             notifier.booked("OFC / biometrics", slot.consulate, str(slot.day), "")
             run.we_booked_ofc = True
@@ -221,6 +246,8 @@ def run_check(
         # Interview must be at least `gap` days after the OFC.
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
         slot = book_best_guarded(site, cfg, notifier, "consular", watcher, after=after)
+        if slot and not slot.confirmed:
+            return handle_unconfirmed(notifier, slot)
         if slot:
             notifier.booked(
                 "Consular interview", slot.consulate, str(slot.day), ""
@@ -241,6 +268,8 @@ def run_check(
         slot = book_best_guarded(
             site, cfg, notifier, "consular", watcher, after=after, before=consular_date
         )
+        if slot and not slot.confirmed:
+            return handle_unconfirmed(notifier, slot)
         if slot:
             notifier.booked(
                 "Consular interview (rescheduled earlier)",

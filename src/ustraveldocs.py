@@ -61,6 +61,10 @@ class Slot:
     consulate: str
     day: date
     section: str  # "ofc" or "consular"
+    # False when Submit was clicked but no confirmation was detected —
+    # the booking may or may not have happened; the bot must NOT retry then
+    # (would risk a double booking / burn the paid second reschedule).
+    confirmed: bool = True
 
 
 @dataclass
@@ -598,6 +602,7 @@ class USTravelDocs:
         if cfg.dry_run:
             log.info("DRY RUN: would have submitted booking for %s", slot.day)
             self.screenshot(f"dryrun_{slot.day}")
+            slot.confirmed = True
             return True
 
         # Submit.
@@ -623,6 +628,7 @@ class USTravelDocs:
         if hold:
             log.warning("SLOT-HOLD notice still visible after submit: %s", hold)
         ok = any(h in text for h in CONFIRM_HINTS)
+        slot.confirmed = ok
         self.screenshot(f"booking_result_{slot.day}")
         log.info(
             "Booking attempt for %s finished in %.1fs (confirmed=%s)",
@@ -636,7 +642,9 @@ class USTravelDocs:
                 "check screenshots/booking_result_%s.png",
                 slot.day, slot.day,
             )
-        return ok
+        # Submit was clicked: treat as "slot consumed, outcome unknown".
+        # The caller must verify on the portal, NOT retry.
+        return True
 
     # ------------------------------------------------------------- high level
 
