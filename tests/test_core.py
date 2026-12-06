@@ -21,6 +21,7 @@ from src.config import load_config
 from src.ustraveldocs import parse_any_date
 from src.vision import VisionWatcher, _parse_response
 from src.whatsapp import WhatsAppSender, build_callmebot_url
+from src.telegram import TelegramSender, build_send_url, fetch_chat_ids
 
 
 def check(cond: bool, label: str) -> None:
@@ -478,6 +479,115 @@ def test_reschedule_marker_persists():
     print("  ok — reschedule marker persists to .visa-bot-state.json")
 
 
+def test_telegram_send_and_fetch():
+    import json
+    import os
+    from types import SimpleNamespace
+
+    url = build_send_url("123456:ABCDEF")
+    assert url == "https://api.telegram.org/bot123456:ABCDEF/sendMessage"
+    print("  ok — telegram URL builder")
+
+    touched = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]
+    saved = {k: os.environ.get(k) for k in touched}
+    try:
+        calls = []
+
+        def fake_post(u, **kw):
+            calls.append((u, kw))
+            return (200, '{"ok": true, "result": {}}')
+
+        # happy path via config chat_id
+        os.environ["TELEGRAM_BOT_TOKEN"] = "123456:ABCDEF"
+        cfg = SimpleNamespace(telegram_enabled=True, telegram_chat_id="4242")
+        assert TelegramSender(cfg, http_post=fake_post).send("slot booked 2027-03-18") is True
+        u, kw = calls[0]
+        assert u.endswith("/bot123456:ABCDEF/sendMessage")
+        assert kw["json_body"]["chat_id"] == "4242"
+        assert kw["json_body"]["disable_web_page_preview"] is True
+        print("  ok — telegram dispatch")
+
+        # env chat_id wins when config is blank
+        calls.clear()
+        os.environ["TELEGRAM_CHAT_ID"] = "777"
+        cfg = SimpleNamespace(telegram_enabled=True, telegram_chat_id="")
+        assert TelegramSender(cfg, http_post=fake_post).send("hi") is True
+        assert calls[0][1]["json_body"]["chat_id"] == "777"
+        os.environ.pop("TELEGRAM_CHAT_ID", None)
+        print("  ok — telegram env chat_id fallback")
+
+        # API-level failure respected
+        calls.clear()
+
+        def fake_post_fail(u, **kw):
+            return (400, '{"ok": false, "description": "chat not found"}')
+
+        cfg = SimpleNamespace(telegram_enabled=True, telegram_chat_id="4242")
+        assert TelegramSender(cfg, http_post=fake_post_fail).send("hi") is False
+        print("  ok — telegram API failure is reported, not hidden")
+
+        # transport explosion must never crash the bot
+        calls.clear()
+
+        def boom(u, **kw):
+            raise RuntimeError("network down")
+
+        assert TelegramSender(cfg, http_post=boom).send("hi") is False
+        print("  ok — telegram transport error swallowed (bot unaffected)")
+
+        # disabled sender: zero network calls
+        calls.clear()
+        cfg = SimpleNamespace(telegram_enabled=False, telegram_chat_id="4242")
+        assert TelegramSender(cfg, http_post=fake_post).send("hi") is False
+        assert calls == []
+        print("  ok — disabled telegram makes no network calls")
+
+        # missing token: graceful False
+        calls.clear()
+        os.environ.pop("TELEGRAM_BOT_TOKEN", None)
+        cfg = SimpleNamespace(telegram_enabled=True, telegram_chat_id="4242")
+        assert TelegramSender(cfg, http_post=fake_post).send("hi") is False
+        assert calls == []
+        print("  ok — missing token does not send")
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    # fetch_chat_ids with a canned getUpdates payload
+    payload = {
+        "ok": True,
+        "result": [
+            {"message": {"chat": {"id": 111, "type": "private", "first_name": "Himanshu"}}},
+            {"edited_message": {"chat": {"id": 111, "type": "private"}}},  # duplicate
+            {"my_chat_member": {"chat": {"id": -222333, "type": "group", "title": "Visa crew"}}},
+        ],
+    }
+
+    def fake_get(u):
+        return (200, json.dumps(payload))
+
+    chats = fetch_chat_ids("tok", http_get=fake_get)
+    ids = sorted(c["id"] for c in chats)
+    assert ids == [-222333, 111]
+    print("  ok — fetch_chat_ids parses getUpdates (dedupes chats)")
+
+
+def test_telegram_settings_roundtrip():
+    base = {"schedule": {"check_minutes": [26, 30]}}
+    merged = apply_settings(base, {
+        "consulates": ["New Delhi"],
+        "check_minutes": "26",
+        "telegram_enabled": True,
+        "telegram_chat_id": "123456789",
+    })
+    assert merged["telegram"]["enabled"] is True
+    assert merged["telegram"]["chat_id"] == "123456789"
+    print("  ok — GUI roundtrip for telegram settings")
+
+
 if __name__ == "__main__":
     test_next_check_time()
     test_upcoming_checks()
@@ -497,4 +607,6 @@ if __name__ == "__main__":
     test_booking_mode_and_keepalive_config()
     test_booking_mode_settings_roundtrip()
     test_reschedule_marker_persists()
+    test_telegram_send_and_fetch()
+    test_telegram_settings_roundtrip()
     print("\nAll tests passed.")

@@ -1,4 +1,4 @@
-"""Notifications: email via SMTP + optional WhatsApp mirror of every alert."""
+"""Notifications: email via SMTP + WhatsApp + Telegram (all mirrored)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from email.message import EmailMessage
 from .config import Config
 from .logger import get_logger
 from .whatsapp import WhatsAppSender
+from .telegram import TelegramSender
 
 log = get_logger()
 
@@ -16,6 +17,7 @@ class Notifier:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.whatsapp = WhatsAppSender(cfg)
+        self.telegram = TelegramSender(cfg)
         self.enabled = (
             cfg.email_enabled
             and bool(cfg.email_sender)
@@ -24,6 +26,8 @@ class Notifier:
         )
         if self.whatsapp.enabled:
             log.info("WhatsApp alerts enabled (provider: %s).", self.whatsapp.provider)
+        if self.telegram.enabled:
+            log.info("Telegram alerts enabled.")
         if cfg.email_enabled and not self.enabled:
             log.warning(
                 "Email notifications requested but sender/recipient/password "
@@ -32,7 +36,7 @@ class Notifier:
             )
 
     def send(self, subject: str, body: str) -> bool:
-        """Fan out to email AND WhatsApp. Returns True if at least one channel succeeded."""
+        """Fan out to email AND WhatsApp AND Telegram. Returns True if at least one channel succeeded."""
         email_ok = False
         if not self.enabled:
             log.info("[email disabled] %s — %s", subject, body.replace("\n", " | "))
@@ -57,7 +61,11 @@ class Notifier:
             wa_text = f"*{subject}*\n{body}"
             wa_ok = self.whatsapp.send(wa_text)
 
-        return email_ok or wa_ok
+        tg_ok = False
+        if self.telegram.enabled:
+            tg_ok = self.telegram.send(f"{subject}\n\n{body}")
+
+        return email_ok or wa_ok or tg_ok
 
     # --- Convenience wrappers -------------------------------------------------
 

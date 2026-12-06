@@ -144,7 +144,7 @@ error, Gemini agent done/stopped) is **mirrored to WhatsApp**. Pick one provider
 | **webhook** | Whatever hosts the endpoint | POSTS `{"text": "..."}` to your URL — great for IFTTT/Make/n8n bridging into anything else. `WHATSAPP_WEBHOOK_URL` in `.env`. |
 
 Enable it in the GUI (Settings → WhatsApp → fill your provider row →
-**Send test WhatsApp**) or in `config.yaml`:
+**Send test WhatsApp / Send test Telegram**) or in `config.yaml`:
 ```yaml
 whatsapp:
   enabled: true
@@ -152,6 +152,41 @@ whatsapp:
   phone: "+9198XXXXXXXX"  # your WhatsApp number with country code
 ```
 Secrets stay in `.env` — never in `config.yaml` or git.
+
+## Telegram alerts — 100% FREE, official, unlimited (recommended)
+
+If your goal is *total free messages*, this is the answer. The official
+Telegram Bot API is free with no message cap, and takes ~2 minutes:
+
+1. In Telegram, message **@BotFather** → `/newbot` → pick a name →
+   it replies with a **TOKEN** like `123456789:AAE...`
+2. Send **any message** to your new bot (this opens the chat).
+3. Put the token in `.env` as `TELEGRAM_BOT_TOKEN=...`
+4. Get your numeric chat id — either run
+   `python bot.py --get-chat-id`
+   or use the GUI's **Find my chat ID** button, then paste it into
+   `telegram.chat_id` in `config.yaml` (or the GUI's Chat ID field).
+5. Enable it in `config.yaml` / GUI, press **Send test Telegram** — done.
+
+```yaml
+telegram:
+  enabled: true
+  chat_id: "123456789"
+```
+
+Why this beats the free WhatsApp options:
+
+| Channel | Cost | Reliability |
+|---|---|---|
+| **CallMeBot** (WhatsApp) | ₹0 | Unofficial; free bot often at capacity |
+| **Twilio Sandbox** (WhatsApp) | ~100 free trial msgs | Sessions expire every 3 days → useless unattended |
+| **Meta Cloud API** (WhatsApp) | ₹0.115/utility msg in India (~₹3/mo for bot alerts) | Official, but needs business verification + template approval |
+| **Telegram bot** | **₹0 forever** | Official API, no caps, 1 send per alert, works unattended |
+
+Telegram is not a WhatsApp substitute for family groups, but for *bot → your
+phone* alerts it is the best free option that exists. WhatsApp and Telegram
+are independent channels — enable either or both; email also stays on unless
+you turn it off.
 
 ## Booking modes — new booking vs. moving an existing one
 
@@ -240,7 +275,7 @@ staged rollout on your PC:
 4. **Dry run** — set `dry_run: true` (GUI checkbox): the bot does everything except
    clicking *Submit* — you get the full flow (login → navigate → scan calendar → decide)
    with zero risk of booking the wrong thing. Watch logs + `screenshots/`.
-5. **Test notifications** — "Send test email" / "Send test WhatsApp" / "Test Gemini key"
+5. **Test notifications** — "Send test email" / "Send test WhatsApp" / "Send test Telegram" / "Test Gemini key"
    buttons in the GUI.
 6. **Live run** — flip dry_run off. Leave it on the `:26/:30` schedule; verification =
    the confirmation screenshot (`screenshots/booking_result_*.png`) + the alert email /
@@ -339,6 +374,7 @@ playwright install chromium
 | `booking.keep_monitoring_after_booking` | Keep watching for an earlier slot after booking. | `true` |
 | `session.headless` | `false` keeps the window visible so you can handle captcha. | `false` |
 | `session.keepalive_minutes` | Visit the dashboard like a person every N minutes (×0.5–1.5 jitter) so the session never expires; skipped during rate-limit backoffs. `0` = off. | `25` |
+| `telegram.enabled` / `telegram.chat_id` | Free unlimited Telegram alerts (see the Telegram section). Token lives in `.env` (`TELEGRAM_BOT_TOKEN`). | `false` / `""` |
 | `site.base_url` / `login_url` | Change to `https://www.usvisascheduling.com` if your account lives on the newer portal. | ustraveldocs.com/in |
 
 ### 4. Email notifications (optional but recommended)

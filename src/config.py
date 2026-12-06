@@ -132,6 +132,8 @@ class Config:
     booking_mode: str = "auto"  # auto | fresh | earlier
     no_interview_alert_hours: int = 24
     keepalive_minutes: int = 25
+    telegram_enabled: bool = False
+    telegram_chat_id: str = ""
     raw: dict = field(default_factory=dict)
 
     def date_in_range(self, d: date) -> bool:
@@ -214,6 +216,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
 
     ag = raw.get("agent", {}) or {}
     wa = raw.get("whatsapp", {}) or {}
+    tg = raw.get("telegram", {}) or {}
 
     agent_max_steps = _clamp(ag.get("max_steps", 25), 25, 1, 60)
     agent_max_seconds = _clamp(ag.get("max_seconds", 240), 240, 30, 900)
@@ -248,6 +251,8 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         booking_mode=booking_mode,
         no_interview_alert_hours=no_interview_alert_hours,
         keepalive_minutes=keepalive_minutes,
+        telegram_enabled=bool(tg.get("enabled", False)),
+        telegram_chat_id=str(tg.get("chat_id", "") or "").strip(),
         whatsapp_enabled=bool(wa.get("enabled", False)),
         whatsapp_provider=str(wa.get("provider", "callmebot")).lower(),
         whatsapp_phone=str(wa.get("phone", "")).strip(),

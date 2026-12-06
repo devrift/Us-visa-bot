@@ -390,6 +390,41 @@ class VisaBotGUI:
         self.whatsapp_status = tk.StringVar(value="")
         ttk.Label(wbtn, textvariable=self.whatsapp_status, foreground="#0a0").pack(side=tk.LEFT, padx=8)
 
+        # --- Telegram ---------------------------------------------------------
+        tgf = ttk.LabelFrame(body, text="Telegram alerts — 100% FREE, official, unlimited (recommended)")
+        tgf.pack(fill=tk.X, **pad)
+        ttk.Label(
+            tgf,
+            text="2-minute setup, ₹0 forever: open Telegram → message @BotFather → /newbot\n"
+                 "→ it replies with a TOKEN. Paste the token below, send ANY message to your\n"
+                 "new bot, then click  “Find my chat ID”. Nothing else to buy or renew.",
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10, pady=(6, 2))
+        self.telegram_enabled_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            tgf, text="Enable Telegram alerts (mirrors every alert)",
+            variable=self.telegram_enabled_var,
+        ).pack(anchor=tk.W, padx=10, pady=(0, 4))
+        trow = ttk.Frame(tgf)
+        trow.pack(fill=tk.X, padx=10, pady=2)
+        ttk.Label(trow, text="Bot token:").pack(side=tk.LEFT)
+        self.telegram_token_var = tk.StringVar()
+        ttk.Entry(trow, textvariable=self.telegram_token_var, width=42, show="*").pack(side=tk.LEFT, padx=6)
+        ttk.Label(trow, text="(stored in .env, never shown/committed)").pack(side=tk.LEFT)
+        trow2 = ttk.Frame(tgf)
+        trow2.pack(fill=tk.X, padx=10, pady=2)
+        ttk.Label(trow2, text="Chat ID:").pack(side=tk.LEFT)
+        self.telegram_chat_id_var = tk.StringVar()
+        ttk.Entry(trow2, textvariable=self.telegram_chat_id_var, width=22).pack(side=tk.LEFT, padx=6)
+        ttk.Label(trow2, text="(numeric, e.g. 123456789 — Find my chat ID fills this in)",
+                  foreground="#666").pack(side=tk.LEFT)
+        tbtn = ttk.Frame(tgf)
+        tbtn.pack(fill=tk.X, padx=10, pady=(2, 8))
+        ttk.Button(tbtn, text="Send test Telegram", command=self._send_test_telegram).pack(side=tk.LEFT)
+        ttk.Button(tbtn, text="Find my chat ID", command=self._find_chat_id).pack(side=tk.LEFT, padx=6)
+        self.telegram_status = tk.StringVar(value="")
+        ttk.Label(tbtn, textvariable=self.telegram_status, foreground="#0a0").pack(side=tk.LEFT, padx=8)
+
         # --- Save / validate -------------------------------------------------
         action = ttk.Frame(body)
         action.pack(fill=tk.X, **pad)
@@ -583,6 +618,69 @@ class VisaBotGUI:
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Visa Bot", f"Test WhatsApp failed:\n{exc}")
 
+    def _send_test_telegram(self) -> None:
+        from tkinter import messagebox
+
+        try:
+            import os as _os
+            import types as _types
+
+            from src.telegram import TelegramSender
+
+            env = read_env(ENV_PATH)
+            typed_token = self.telegram_token_var.get().strip()
+            if typed_token:
+                _os.environ["TELEGRAM_BOT_TOKEN"] = typed_token
+            elif env.get("TELEGRAM_BOT_TOKEN"):
+                _os.environ.setdefault("TELEGRAM_BOT_TOKEN", env["TELEGRAM_BOT_TOKEN"])
+            chat = (
+                self.telegram_chat_id_var.get().strip()
+                or env.get("TELEGRAM_CHAT_ID", "")
+                or str((load_settings(CONFIG_PATH).get("telegram") or {}).get("chat_id", ""))
+            )
+            if chat:
+                _os.environ["TELEGRAM_CHAT_ID"] = chat
+            cfg = _types.SimpleNamespace(telegram_enabled=True, telegram_chat_id=chat)
+            ok = TelegramSender(cfg).send("[Visa Bot] Test Telegram — alerts are wired up ✓")
+            if ok:
+                self.telegram_status.set("Telegram OK ✓")
+                messagebox.showinfo("Visa Bot", "Test Telegram sent — check your Telegram.")
+            else:
+                self.telegram_status.set("Telegram failed")
+                messagebox.showwarning(
+                    "Visa Bot",
+                    "Sending failed — check the token / chat id and the Run tab log.",
+                )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Visa Bot", f"Test Telegram failed:\n{exc}")
+
+    def _find_chat_id(self) -> None:
+        from tkinter import messagebox
+
+        env = read_env(ENV_PATH)
+        token = self.telegram_token_var.get().strip() or env.get("TELEGRAM_BOT_TOKEN", "")
+        if not token:
+            messagebox.showwarning(
+                "Visa Bot",
+                "Paste the bot token first, then send ANY message to your bot in Telegram.",
+            )
+            return
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "bot.py"), "--get-chat-id"],
+                capture_output=True, text=True, timeout=30,
+                env={**os.environ, "TELEGRAM_BOT_TOKEN": token},
+            )
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            messagebox.showinfo("Visa Bot — your chat ids", out or "No output from bot.py.")
+            import re as _re
+            ids = sorted(set(_re.findall(r"chat_id=(-?\d+)", out)))
+            if len(ids) == 1:
+                self.telegram_chat_id_var.set(ids[0])
+                self.telegram_status.set("chat_id filled in ✓ — save settings")
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Visa Bot", f"Could not reach Telegram:\n{exc}")
+
     def _send_test_email(self) -> None:
         from tkinter import messagebox
 
@@ -644,6 +742,8 @@ class VisaBotGUI:
             "agent_enabled": self.agent_enabled_var.get(),
             "agent_max_steps": self.agent_steps_var.get(),
             "agent_max_seconds": self.agent_seconds_var.get(),
+            "telegram_enabled": self.telegram_enabled_var.get(),
+            "telegram_chat_id": self.telegram_chat_id_var.get(),
             "whatsapp_enabled": self.whatsapp_enabled_var.get(),
             "whatsapp_provider": self.whatsapp_provider_var.get(),
             "whatsapp_phone": self.whatsapp_phone_var.get(),
@@ -659,17 +759,20 @@ class VisaBotGUI:
         recipient = self.recipient_var.get().strip()
         pwd = self.password_var.get().strip()
         gemini = self.gemini_key_var.get().strip()
+        tg_token = self.telegram_token_var.get().strip()
         wa_secrets = {k: v.get().strip() for k, v in self.wa_secret_vars.items()}
-        if sender or recipient or pwd or gemini or any(wa_secrets.values()):
+        if sender or recipient or pwd or gemini or tg_token or any(wa_secrets.values()):
             update_env(ENV_PATH, {
                 "EMAIL_SENDER": sender or None,  # type: ignore[dict-item]
                 "EMAIL_RECIPIENT": recipient or None,  # type: ignore[dict-item]
                 "EMAIL_PASSWORD": pwd or None,  # type: ignore[dict-item]
                 "GEMINI_API_KEY": gemini or None,  # type: ignore[dict-item]
+                "TELEGRAM_BOT_TOKEN": tg_token or None,  # type: ignore[dict-item]
                 **{k: (v or None) for k, v in wa_secrets.items()},  # type: ignore[dict-item]
             })
             self.password_var.set("")
             self.gemini_key_var.set("")
+            self.telegram_token_var.set("")
             for var in self.wa_secret_vars.values():
                 var.set("")
 
@@ -718,6 +821,11 @@ class VisaBotGUI:
         self.agent_enabled_var.set(bool(ag.get("enabled", False)))
         self.agent_steps_var.set(str(ag.get("max_steps", 25)))
         self.agent_seconds_var.set(str(ag.get("max_seconds", 240)))
+        tgc = cfg.get("telegram") or {}
+        self.telegram_enabled_var.set(bool(tgc.get("enabled", False)))
+        self.telegram_chat_id_var.set(str(tgc.get("chat_id", "")))
+        if read_env(ENV_PATH).get("TELEGRAM_BOT_TOKEN"):
+            self.telegram_status.set("token saved in .env")
         wa = cfg.get("whatsapp") or {}
         self.whatsapp_enabled_var.set(bool(wa.get("enabled", False)))
         self.whatsapp_provider_var.set(str(wa.get("provider", "callmebot")))

@@ -157,3 +157,15 @@ whatsapp:
   provider: "callmebot"
   # Your WhatsApp number INCLUDING country code, e.g. +9198XXXXXXXX
   phone: ""
+
+# ============================================================
+#  TELEGRAM ALERTS (optional) — 100% FREE, official, unlimited
+#  Create a bot in 2 minutes: message @BotFather -> /newbot ->
+#  it replies with a TOKEN. Put the token in .env as
+#  TELEGRAM_BOT_TOKEN, send ANY message to your bot, then run
+#  `python bot.py --get-chat-id` (or the GUI's "Find my chat ID"
+#  button) and paste the numeric chat_id below. Done — ₹0 forever.
+# ============================================================
+telegram:
+  enabled: false
+  chat_id: ""

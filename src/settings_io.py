@@ -163,6 +163,15 @@ def apply_settings(raw: dict, s: dict) -> dict:
             wa["phone"] = str(s.get("whatsapp_phone") or "").strip()
         out["whatsapp"] = wa
 
+    # Telegram
+    if any(k in s for k in ("telegram_enabled", "telegram_chat_id")):
+        tgc = dict(out.get("telegram") or {})
+        if "telegram_enabled" in s:
+            tgc["enabled"] = bool(s.get("telegram_enabled"))
+        if "telegram_chat_id" in s:
+            tgc["chat_id"] = str(s.get("telegram_chat_id") or "").strip()
+        out["telegram"] = tgc
+
     return out
 
 
@@ -208,6 +217,7 @@ def update_env(path: str | Path, values: dict[str, str]) -> None:
         "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM",
         "WHATSAPP_META_TOKEN", "WHATSAPP_META_PHONE_NUMBER_ID",
         "WHATSAPP_WEBHOOK_URL",
+        "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
     ]
     emitted = set()
     for key in order:

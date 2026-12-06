@@ -389,6 +389,11 @@ def self_test(cfg: Config) -> None:
         f"  WhatsApp    : {'on' if cfg.whatsapp_enabled else 'OFF'} "
         f"(provider={cfg.whatsapp_provider}, phone={'set' if cfg.whatsapp_phone else 'not set'})"
     )
+    print(
+        f"  Telegram    : {'on' if cfg.telegram_enabled else 'OFF'} "
+        f"({'chat_id set' if (cfg.telegram_chat_id or os.environ.get('TELEGRAM_CHAT_ID')) else 'chat_id MISSING'}, "
+        f"TELEGRAM_BOT_TOKEN {'set' if os.environ.get('TELEGRAM_BOT_TOKEN') else 'NOT set'})"
+    )
     print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
     if cfg.jitter_seconds:
         print(f"  Jitter      : +0-{cfg.jitter_seconds}s random delay per check")
@@ -412,11 +417,41 @@ def parse_args() -> argparse.Namespace:
                    help="Validate config and print upcoming check times")
     p.add_argument("--headless", action="store_true",
                    help="Run the browser headless (no manual login possible)")
+    p.add_argument("--get-chat-id", action="store_true",
+                   help="Print the Telegram chat ids your bot can see (after you message it once), then exit")
     return p.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+
+    if args.get_chat_id:
+        from dotenv import load_dotenv
+        load_dotenv()
+        from src.telegram import fetch_chat_ids
+
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        if not token:
+            print("TELEGRAM_BOT_TOKEN is not set in .env — add it first:")
+            print("  message @BotFather -> /newbot -> copy the token -> .env")
+            return 2
+        try:
+            chats = fetch_chat_ids(token)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Could not reach Telegram: {exc}")
+            return 1
+        if not chats:
+            print("No chats found yet.")
+            print("Open Telegram, send ANY message to your bot, then re-run --get-chat-id.")
+            return 0
+        print("Chats your bot can see:")
+        for chat in chats:
+            label = chat.get("title") or chat.get("first_name") or chat.get("username") or ""
+            print(f"  chat_id={chat.get('id')}  type={chat.get('type', '?')}  {label}")
+        print("\nPut the right chat_id in config.yaml (telegram.chat_id) or")
+        print(".env (TELEGRAM_CHAT_ID), and tick 'Enable Telegram alerts' in the GUI.")
+        return 0
+
     setup_logging()
 
     try:
