@@ -64,6 +64,25 @@ booking:
   max_attempts_per_check: 3
   retry_delay_seconds: 8
 
+# ============================================================
+#  VISION WATCHER (optional) — "the bot watches the screen"
+#  Uses your Gemini API key to classify what the page SHOWS,
+#  so captcha/block pages, expired sessions, error modals and
+#  surprise slot openings get emailed to you even between checks.
+#  It NEVER solves captchas and never clicks based on vision.
+# ============================================================
+vision:
+  # Requires GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey).
+  # If the key is missing this silently stays inactive — the bot works regardless.
+  enabled: true
+  model: "gemini-2.5-flash"
+  # While the bot is idling between scheduled checks, take a screenshot and
+  # classify it every N minutes (0 = only analyze during checks).
+  heartbeat_minutes: 10
+  # On a mid-booking failure, attach a Gemini description of the screenshot
+  # to the URGENT email so you know exactly what the page shows.
+  analyze_on_failure: true
+
 session:
   # Browser profile folder — your login is stored here so you only
   # log in manually once (until the site expires the session).

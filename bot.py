@@ -12,10 +12,11 @@ Setup: see README.md. Edit config.yaml before first run.
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from src.browser import Browser
@@ -24,6 +25,7 @@ from src.logger import get_logger, setup_logging
 from src.notifier import Notifier
 from src.scheduler import next_check_time, seconds_until, upcoming_checks
 from src.ustraveldocs import RateLimited, SessionExpired, SiteError, USTravelDocs
+from src.vision import ALERT_LABELS, VisionWatcher
 
 log = get_logger()
 
@@ -37,6 +39,44 @@ class RunState:
     reschedule_used: bool = False
     rate_limit_alerted: bool = False
     consecutive_errors: int = 0
+    vision_alert_at: dict = field(default_factory=dict)  # label -> epoch seconds
+
+
+def vision_screen_check(
+    site: USTravelDocs,
+    watcher: VisionWatcher,
+    notifier: Notifier,
+    run: RunState,
+    context: str,
+) -> dict | None:
+    """Screenshot + Gemini-classify the current page; email on anything alarming.
+
+    Alerts are rate-limited to one per 30 minutes per label.
+    """
+    if watcher is None or not watcher.available():
+        return None
+    try:
+        path = site.screenshot(f"vision_{context}")
+    except Exception:  # noqa: BLE001
+        return None
+    if not path:
+        return None
+    result = watcher.analyze_screenshot(path, focus=context)
+    label, summary = result.get("label", "UNAVAILABLE"), result.get("summary", "")
+    log.info("Vision[%s] → %s: %s", context, label, summary)
+    if label in ALERT_LABELS:
+        now = time.time()
+        last = run.vision_alert_at.get(label, 0.0)
+        if now - last >= 1800:
+            run.vision_alert_at[label] = now
+            notifier.send(
+                f"[Visa Bot] Screen check alert: {label}",
+                f"Gemini looked at the portal and saw: {label} — {summary}\n\n"
+                f"Context: {context}\n\n"
+                "Open the bot's browser window to see it. The bot never solves "
+                "captchas — if one is shown, YOU must complete it.",
+            )
+    return result
 
 
 def book_best_guarded(
@@ -44,6 +84,7 @@ def book_best_guarded(
     cfg: Config,
     notifier: Notifier,
     section: str,
+    watcher: VisionWatcher | None = None,
     **kwargs,
 ):
     """book_best() that emails an URGENT warning if it blows up mid-booking.
@@ -58,10 +99,28 @@ def book_best_guarded(
     except RateLimited:
         raise
     except Exception as exc:  # noqa: BLE001
+        vision_note = ""
+        if (
+            watcher is not None
+            and watcher.available()
+            and getattr(cfg, "vision_analyze_on_failure", False)
+        ):
+            try:
+                shot = site.screenshot(f"failure_{section}")
+                if shot:
+                    seen = watcher.analyze_screenshot(
+                        shot, focus=f"the bot failed while booking the {section} appointment"
+                    )
+                    vision_note = (
+                        f"\nGemini sees the page: {seen.get('label')} — "
+                        f"{seen.get('summary')}\n"
+                    )
+            except Exception:  # noqa: BLE001
+                pass
         notifier.send(
             f"[Visa Bot] URGENT: finish your {section} booking NOW (1-hour hold)",
             f"The bot failed partway through booking the {section} appointment:\n\n"
-            f"{exc}\n\n"
+            f"{exc}\n{vision_note}\n"
             "If a date/time was selected on the portal, the slot is held only for "
             "about an hour — and the interview + fingerprint (OFC) appointments may "
             "BOTH be released if the hold expires.\n\n"
@@ -72,7 +131,13 @@ def book_best_guarded(
         return None
 
 
-def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState) -> bool:
+def run_check(
+    site: USTravelDocs,
+    cfg: Config,
+    notifier: Notifier,
+    run: RunState,
+    watcher: VisionWatcher | None = None,
+) -> bool:
     """Perform one slot check. Returns True if the bot should stop."""
     gap = cfg.ofc_days_before_interview
 
@@ -98,6 +163,9 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
         return False
     run.consecutive_errors = 0
 
+    # --- Vision: what does the page actually SHOW right now? ----------------
+    vision_screen_check(site, watcher, notifier, run, "check")
+
     # --- Current state -----------------------------------------------------
     state = site.read_appointment_state()
     ofc_booked = state.ofc_booked or run.we_booked_ofc
@@ -116,7 +184,7 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
         before = (
             consular_date - timedelta(days=gap - 1) if consular_date else None
         )
-        slot = book_best_guarded(site, cfg, notifier, "ofc", before=before)
+        slot = book_best_guarded(site, cfg, notifier, "ofc", watcher, before=before)
         if slot:
             notifier.booked("OFC / biometrics", slot.consulate, str(slot.day), "")
             run.we_booked_ofc = True
@@ -129,7 +197,7 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
     if not consular_booked:
         # Interview must be at least `gap` days after the OFC.
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
-        slot = book_best_guarded(site, cfg, notifier, "consular", after=after)
+        slot = book_best_guarded(site, cfg, notifier, "consular", watcher, after=after)
         if slot:
             notifier.booked(
                 "Consular interview", slot.consulate, str(slot.day), ""
@@ -148,7 +216,7 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
         # `before=consular_date` => only strictly EARLIER dates qualify.
         slot = book_best_guarded(
-            site, cfg, notifier, "consular", after=after, before=consular_date
+            site, cfg, notifier, "consular", watcher, after=after, before=consular_date
         )
         if slot:
             notifier.booked(
@@ -175,6 +243,11 @@ def self_test(cfg: Config) -> None:
     print(f"  Consulates  : {', '.join(cfg.consulates)}")
     print(f"  Date range  : {cfg.earliest or 'any'}  ->  {cfg.latest or 'any'}")
     print(f"  Scan ahead  : {cfg.max_scan_months} months")
+    print(
+        f"  Vision      : {'on' if cfg.vision_enabled else 'off'} "
+        f"(model={cfg.vision_model}, heartbeat={cfg.vision_heartbeat_minutes}m, "
+        f"GEMINI_API_KEY {'set' if os.environ.get('GEMINI_API_KEY') else 'NOT set'})"
+    )
     print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
     if cfg.jitter_seconds:
         print(f"  Jitter      : +0-{cfg.jitter_seconds}s random delay per check")
@@ -217,6 +290,7 @@ def main() -> int:
         return 0
 
     notifier = Notifier(cfg)
+    watcher = VisionWatcher(enabled=cfg.vision_enabled, model=cfg.vision_model)
     run = RunState()
     backoff_until: datetime | None = None
 
@@ -235,14 +309,22 @@ def main() -> int:
             site.wait_for_login()
 
             if args.check_only:
-                run_check(site, cfg, notifier, run)
+                run_check(site, cfg, notifier, run, watcher)
                 log.info("Check-only run finished.")
                 return 0
+
+            last_heartbeat = time.monotonic()
+            heartbeat_s = cfg.vision_heartbeat_minutes * 60
+            if watcher.available() and heartbeat_s > 0:
+                log.info(
+                    "Vision heartbeat every %d minute(s) while idling.",
+                    cfg.vision_heartbeat_minutes,
+                )
 
             if cfg.check_on_start:
                 log.info("Running an immediate check (check_on_start=true)…")
                 try:
-                    if run_check(site, cfg, notifier, run):
+                    if run_check(site, cfg, notifier, run, watcher):
                         log.info("Bot finished.")
                         return 0
                 except RateLimited:
@@ -265,12 +347,25 @@ def main() -> int:
                     "Next check at %s (in %.1f minutes). Bot is idling…",
                     (nxt + timedelta(seconds=jitter)).strftime("%H:%M:%S"), wait / 60,
                 )
-                time.sleep(wait)
+                # Idle until the next check in short steps so the vision
+                # heartbeat can "look at the screen" between checks.
+                remaining = wait
+                while remaining > 0:
+                    step = min(15.0, remaining)
+                    time.sleep(step)
+                    remaining -= step
+                    if (
+                        watcher.available()
+                        and heartbeat_s > 0
+                        and time.monotonic() - last_heartbeat >= heartbeat_s
+                    ):
+                        last_heartbeat = time.monotonic()
+                        vision_screen_check(site, watcher, notifier, run, "heartbeat")
 
                 log.info("=" * 60)
                 log.info("Running scheduled check…")
                 try:
-                    stop = run_check(site, cfg, notifier, run)
+                    stop = run_check(site, cfg, notifier, run, watcher)
                 except RateLimited:
                     backoff_until = datetime.now() + timedelta(minutes=20)
                     log.warning("Rate limited — backing off for 20 minutes.")

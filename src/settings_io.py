@@ -83,6 +83,20 @@ def apply_settings(raw: dict, s: dict) -> dict:
     )
     out["schedule"] = sched
 
+    # Vision (Gemini screen watcher)
+    if "vision_enabled" in s or "vision_model" in s or "vision_heartbeat_minutes" in s:
+        vis = dict(out.get("vision") or {})
+        if "vision_enabled" in s:
+            vis["enabled"] = bool(s.get("vision_enabled"))
+        model = str(s.get("vision_model", "") or "").strip()
+        if model:
+            vis["model"] = model
+        if "vision_heartbeat_minutes" in s:
+            vis["heartbeat_minutes"] = _int_in_range(
+                s.get("vision_heartbeat_minutes", 10), "heartbeat minutes", 0, 120
+            )
+        out["vision"] = vis
+
     # Booking
     bk = dict(out.get("booking") or {})
     bk["dry_run"] = bool(s.get("dry_run", False))
@@ -141,7 +155,7 @@ def update_env(path: str | Path, values: dict[str, str]) -> None:
         "# Secrets for the US Visa Slot Bot — DO NOT COMMIT THIS FILE",
         "",
     ]
-    order = ["EMAIL_SENDER", "EMAIL_RECIPIENT", "EMAIL_PASSWORD"]
+    order = ["EMAIL_SENDER", "EMAIL_RECIPIENT", "EMAIL_PASSWORD", "GEMINI_API_KEY"]
     emitted = set()
     for key in order:
         if key in merged:

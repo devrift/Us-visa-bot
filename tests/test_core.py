@@ -17,6 +17,7 @@ from src.config import _add_months, normalize_consulate, parse_date_bound
 from src.scheduler import next_check_time, upcoming_checks
 from src.settings_io import apply_settings, parse_minutes, read_env, update_env
 from src.ustraveldocs import parse_any_date
+from src.vision import VisionWatcher, _parse_response
 
 
 def check(cond: bool, label: str) -> None:
@@ -176,6 +177,44 @@ def test_update_env(tmp_path=None):
     print("  ok — .env update preserves unrelated keys")
 
 
+    merged_vision = apply_settings({}, {
+        "consulates": ["New Delhi"],
+        "check_minutes": "26",
+        "vision_enabled": True,
+        "vision_model": "gemini-2.5-flash-lite",
+        "vision_heartbeat_minutes": 15,
+    })
+    assert merged_vision["vision"]["enabled"] is True
+    assert merged_vision["vision"]["model"] == "gemini-2.5-flash-lite"
+    assert merged_vision["vision"]["heartbeat_minutes"] == 15
+    try:
+        apply_settings({}, {
+            "consulates": ["New Delhi"], "check_minutes": "26",
+            "vision_heartbeat_minutes": 999,
+        })
+        assert False, "heartbeat 999 should raise"
+    except ValueError:
+        pass
+    print("  ok — vision settings roundtrip + validation")
+
+
+def test_vision_parsing():
+    assert VisionWatcher(enabled=False).available() is False
+    assert VisionWatcher(enabled=True, api_key="").available() is False
+
+    r = _parse_response('{"label": "CAPTCHA_OR_BLOCK", "summary": "captcha shown"}')
+    assert r["label"] == "CAPTCHA_OR_BLOCK"
+    r = _parse_response('```json\n{"label": "slots_open", "summary": "dates visible"}\n```')
+    assert r["label"] == "SLOTS_OPEN"           # case-insensitive + fence-tolerant
+    r = _parse_response("the page shows a LOGIN_NEEDED screen")
+    assert r["label"] == "LOGIN_NEEDED"         # falls back to keyword scan
+    r = _parse_response('{"label": "BOGUS_LABEL", "summary": "x"}')
+    assert r["label"] == "UNUSUAL"              # unknown label coerced
+    r = _parse_response("total gibberish with no hints")
+    assert r["label"] == "UNUSUAL"
+    print("  ok — vision response parsing (fences, case, garbage)")
+
+
 if __name__ == "__main__":
     test_next_check_time()
     test_upcoming_checks()
@@ -186,4 +225,5 @@ if __name__ == "__main__":
     test_parse_minutes()
     test_apply_settings_roundtrip()
     test_update_env()
+    test_vision_parsing()
     print("\nAll tests passed.")

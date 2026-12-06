@@ -209,6 +209,43 @@ class VisaBotGUI:
         self.scan_var = tk.StringVar(value="24")
         ttk.Spinbox(num, from_=1, to=36, textvariable=self.scan_var, width=5).pack(side=tk.LEFT, padx=6)
 
+        # --- Vision (Gemini) -----------------------------------------------
+        vf = ttk.LabelFrame(body, text="Vision watcher — the bot looks at the screen (optional, Gemini)")
+        vf.pack(fill=tk.X, **pad)
+        ttk.Label(
+            vf,
+            text="A screenshot of the page is classified by Gemini on every check\n"
+                 "(and optionally every N minutes while idling). Emails you on:\n"
+                 "captcha/block · expired session · error modal · hold notice · slots opening.\n"
+                 "It NEVER solves captchas and NEVER clicks based on vision.\n"
+                 "Screenshots are sent to Google's API — your data leaves this PC.",
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10, pady=(6, 2))
+        self.vision_enabled_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            vf, text="Enable Gemini screen watching",
+            variable=self.vision_enabled_var,
+        ).pack(anchor=tk.W, padx=10, pady=(0, 4))
+        vrow = ttk.Frame(vf)
+        vrow.pack(fill=tk.X, padx=10, pady=2)
+        ttk.Label(vrow, text="Model:").pack(side=tk.LEFT)
+        self.vision_model_var = tk.StringVar(value="gemini-2.5-flash")
+        ttk.Entry(vrow, textvariable=self.vision_model_var, width=22).pack(side=tk.LEFT, padx=6)
+        ttk.Label(vrow, text="   Heartbeat minutes (0 = off):").pack(side=tk.LEFT)
+        self.vision_heartbeat_var = tk.StringVar(value="10")
+        ttk.Spinbox(vrow, from_=0, to=120, textvariable=self.vision_heartbeat_var, width=5).pack(side=tk.LEFT, padx=6)
+        krow = ttk.Frame(vf)
+        krow.pack(fill=tk.X, padx=10, pady=(2, 8))
+        ttk.Label(krow, text="Gemini API key:").pack(side=tk.LEFT)
+        self.gemini_key_var = tk.StringVar()
+        ttk.Entry(krow, textvariable=self.gemini_key_var, width=36, show="*").pack(side=tk.LEFT, padx=6)
+        ttk.Label(krow, text="(free key: aistudio.google.com/apikey — stored in .env)").pack(side=tk.LEFT)
+        gbtn = ttk.Frame(vf)
+        gbtn.pack(fill=tk.X, padx=10, pady=(0, 8))
+        ttk.Button(gbtn, text="Test Gemini key", command=self._test_gemini).pack(side=tk.LEFT)
+        self.gemini_status = tk.StringVar(value="")
+        ttk.Label(gbtn, textvariable=self.gemini_status, foreground="#0a0").pack(side=tk.LEFT, padx=8)
+
         # --- Email -----------------------------------------------------------
         ef = ttk.LabelFrame(body, text="Email alerts (Gmail App Password recommended)")
         ef.pack(fill=tk.X, **pad)
@@ -365,6 +402,28 @@ class VisaBotGUI:
             self.run_status.set("Stopping…")
             self._append_log("\n[stop requested]\n")
 
+    def _test_gemini(self) -> None:
+        from tkinter import messagebox
+
+        try:
+            from src.vision import VisionWatcher
+
+            key = self.gemini_key_var.get().strip() or read_env(ENV_PATH).get("GEMINI_API_KEY", "")
+            watcher = VisionWatcher(
+                enabled=True,
+                model=(self.vision_model_var.get().strip() or "gemini-2.5-flash"),
+                api_key=key,
+            )
+            ok, detail = watcher.ping()
+            if ok:
+                self.gemini_status.set("Gemini OK ✓")
+                messagebox.showinfo("Visa Bot", f"Gemini connection works.\n\n{detail}")
+            else:
+                self.gemini_status.set("Gemini failed")
+                messagebox.showwarning("Visa Bot", detail)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Visa Bot", f"Gemini test failed:\n{exc}")
+
     def _send_test_email(self) -> None:
         from tkinter import messagebox
 
@@ -417,6 +476,9 @@ class VisaBotGUI:
             "ofc_days_before_interview": self.ofc_gap_var.get(),
             "max_scan_months": self.scan_var.get(),
             "email_enabled": self.email_enabled_var.get(),
+            "vision_enabled": self.vision_enabled_var.get(),
+            "vision_model": self.vision_model_var.get(),
+            "vision_heartbeat_minutes": self.vision_heartbeat_var.get(),
         }
         try:
             merged = apply_settings(load_settings(CONFIG_PATH), settings)
@@ -428,13 +490,16 @@ class VisaBotGUI:
         sender = self.sender_var.get().strip()
         recipient = self.recipient_var.get().strip()
         pwd = self.password_var.get().strip()
-        if sender or recipient or pwd:
+        gemini = self.gemini_key_var.get().strip()
+        if sender or recipient or pwd or gemini:
             update_env(ENV_PATH, {
                 "EMAIL_SENDER": sender or None,  # type: ignore[dict-item]
                 "EMAIL_RECIPIENT": recipient or None,  # type: ignore[dict-item]
                 "EMAIL_PASSWORD": pwd or None,  # type: ignore[dict-item]
+                "GEMINI_API_KEY": gemini or None,  # type: ignore[dict-item]
             })
             self.password_var.set("")
+            self.gemini_key_var.set("")
 
         mins = ", ".join(f":{m:02d}" for m in merged["schedule"]["check_minutes"])
         self.save_status.set(f"Saved ✓  (checks hourly at {mins})")
@@ -469,9 +534,15 @@ class VisaBotGUI:
         self.scan_var.set(str(bk.get("max_scan_months", 24)))
 
         self.email_enabled_var.set(bool((cfg.get("email") or {}).get("enabled", True)))
+        vis = cfg.get("vision") or {}
+        self.vision_enabled_var.set(bool(vis.get("enabled", True)))
+        self.vision_model_var.set(str(vis.get("model", "gemini-2.5-flash")))
+        self.vision_heartbeat_var.set(str(vis.get("heartbeat_minutes", 10)))
         env = read_env(ENV_PATH)
         self.sender_var.set(env.get("EMAIL_SENDER", ""))
         self.recipient_var.set(env.get("EMAIL_RECIPIENT", ""))
+        if env.get("GEMINI_API_KEY"):
+            self.gemini_status.set("key saved in .env")
 
 
 def main() -> None:

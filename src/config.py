@@ -110,6 +110,10 @@ class Config:
     max_attempts_per_check: int
     retry_delay_seconds: int
     max_scan_months: int
+    vision_enabled: bool
+    vision_model: str
+    vision_heartbeat_minutes: int
+    vision_analyze_on_failure: bool
     profile_dir: str
     headless: bool
     email_enabled: bool
@@ -174,6 +178,12 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     bk = raw.get("booking", {}) or {}
     sess = raw.get("session", {}) or {}
     em = raw.get("email", {}) or {}
+    vis = raw.get("vision", {}) or {}
+    try:
+        vision_heartbeat = int(vis.get("heartbeat_minutes", 10))
+    except (TypeError, ValueError):
+        vision_heartbeat = 10
+    vision_heartbeat = max(0, min(120, vision_heartbeat))
 
     return Config(
         base_url=base_url,
@@ -194,6 +204,10 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         max_attempts_per_check=max(1, int(bk.get("max_attempts_per_check", 3))),
         retry_delay_seconds=max(0, int(bk.get("retry_delay_seconds", 8))),
         max_scan_months=max(1, min(36, int(bk.get("max_scan_months", 24)))),
+        vision_enabled=bool(vis.get("enabled", True)),
+        vision_model=str(vis.get("model", "gemini-2.5-flash")),
+        vision_heartbeat_minutes=vision_heartbeat,
+        vision_analyze_on_failure=bool(vis.get("analyze_on_failure", True)),
         profile_dir=str(
             os.environ.get("PROFILE_DIR", sess.get("profile_dir", "./profile"))
         ),

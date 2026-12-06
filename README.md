@@ -36,6 +36,44 @@ checks for open visa appointment slots on a fixed schedule and books them for yo
 > - This is not legal/immigration advice. The portal's Terms of Service may restrict
 >   automation; you are responsible for how you use this.
 
+## Gemini vision watcher (optional) — the bot looks at the screen
+
+Add your Gemini API key and the bot screenshots the portal and classifies what's on
+screen — on every check, plus an optional **heartbeat** every N minutes while idling —
+so you get an email the moment the page shows something unexpected:
+
+| Sees on screen | What happens |
+|---|---|
+| captcha / "unusual traffic" / rate-limit | 📧 urgent email — **you** must solve it; the bot never solves captchas |
+| expired session / login form | 📧 email — open the window and log in again |
+| error modal / failure page | 📧 email with a description |
+| slot-hold / 1-hour time-limit notice | 📧 email — act before the hold expires |
+| appointment dates appear open | 📧 email — "slots may be OPEN right now" (the bot still books at its next check) |
+| anything else unexpected | 📧 email, marked UNUSUAL |
+
+**Setup**
+1. Get a free key at https://aistudio.google.com/apikey
+2. Either paste it in the GUI (Settings → Vision watcher → Test Gemini key) or add to
+   `.env`: `GEMINI_API_KEY=...`
+3. Configure model / heartbeat in `config.yaml`:
+   ```yaml
+   vision:
+     enabled: true
+     model: "gemini-2.5-flash"
+     heartbeat_minutes: 10   # 0 = only analyze during checks
+   ```
+
+**Honest limits**
+- It **detects and emails** — it does not click, cannot defeat anti-bot systems, and
+  **will not solve captchas** (they exist to stop bots). The low check frequency +
+  human-like pacing remain your real cover.
+- Screenshots are sent to **Google's API** and contain personal portal data. If you're
+  not comfortable with that, leave it disabled — the bot works fine without it.
+- Cost is trivial: a few screenshots per hour, usually inside Gemini's free tier.
+- If the key is missing/invalid the watcher just stays inactive; nothing else changes.
+- Mid-booking failures automatically attach Gemini's description of the screen to the
+  URGENT 1-hour-hold email (`vision.analyze_on_failure`).
+
 ## The easiest way: the GUI
 
 ```bash
@@ -101,6 +139,9 @@ playwright install chromium
 | `booking.max_scan_months` | How far ahead the calendar scan looks for slots. | `24` |
 | `schedule.check_minutes` | Minutes past each hour to check. | `[26, 30]` |
 | `schedule.jitter_seconds` | Adds a random 0..N second delay to each check so the bot doesn't poll at the same exact second every hour. | `0` |
+| `vision.enabled` | Gemini screen watching (needs `GEMINI_API_KEY` in .env). | `true` |
+| `vision.heartbeat_minutes` | Idle-time screen checks (screenshot + classify every N minutes). `0` = during checks only. | `10` |
+| `vision.analyze_on_failure` | Attach Gemini's description to the urgent mid-booking-failure email. | `true` |
 | `booking.dry_run` | `true` = never clicks Book, only reports what it found. Great for a first run. | `false` |
 | `booking.allow_reschedule` | Move an existing appointment to an earlier date (uses your 1 free reschedule). | `true` |
 | `booking.book_ofc` | Also book the biometrics appointment. | `true` |
@@ -164,6 +205,7 @@ src/
   config.py          load/validate config.yaml + .env overrides
   scheduler.py       next :26/:30 check time math
   settings_io.py     GUI/test-shared: config + .env read/write (pure, no tkinter)
+  vision.py          optional Gemini vision watcher (classify screen → alert)
   ustraveldocs.py    login detection, navigation, calendar scan, booking, 1h-hold detection
   notifier.py        SMTP email alerts
   logger.py          console + logs/bot.log
