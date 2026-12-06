@@ -75,7 +75,10 @@ vision:
   # Requires GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey).
   # If the key is missing this silently stays inactive — the bot works regardless.
   enabled: true
-  model: "gemini-2.5-flash"
+  # Token-cheap classifier — plenty smart for "what is on this screen".
+  # Free tier applies. Alternatives: gemini-4-hydrogen (free tier, smarter),
+  # gemini-3.8-flash, gemini-3.1-flash-lite.
+  model: "gemini-3.5-flash-lite"
   # While the bot is idling between scheduled checks, take a screenshot and
   # classify it every N minutes (0 = only analyze during checks).
   heartbeat_minutes: 10
@@ -95,10 +98,13 @@ vision:
 # ============================================================
 agent:
   enabled: false
-  # Legacy Computer-Use model. (Action set implemented: click_at, hover_at,
-  # type_text_at, scroll_document, scroll_at, wait_5_seconds, key_combination,
-  # go_back/forward, navigate — search & drag_and_drop excluded.)
-  model: "gemini-2.5-computer-use-preview-10-2025"
+  # Computer-Use-capable models (Interactions API), best IQ/efficiency first:
+  #   gemini-4-hydrogen     $1.50/$7.50, free tier  <- default (smart + cheap)
+  #   gemini-3.8-flash      $0.75/$3.75, free tier  (previous-gen flash)
+  #   gemini-3.5-flash-lite $0.30/$2.50, free tier  (max efficiency, dumber)
+  #   gemini-3-flash-preview $0.50/$3.00, free tier (preview)
+  #   gemini-4-argon        $2.00/$10.00            (frontier, for very hard pages)
+  model: "gemini-4-hydrogen"
   max_steps: 25        # hard stop after N model actions
   max_seconds: 240     # hard stop after N seconds
 

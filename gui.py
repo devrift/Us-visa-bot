@@ -229,8 +229,8 @@ class VisaBotGUI:
         vrow = ttk.Frame(vf)
         vrow.pack(fill=tk.X, padx=10, pady=2)
         ttk.Label(vrow, text="Model:").pack(side=tk.LEFT)
-        self.vision_model_var = tk.StringVar(value="gemini-2.5-flash")
-        ttk.Entry(vrow, textvariable=self.vision_model_var, width=22).pack(side=tk.LEFT, padx=6)
+        self.vision_model_var = tk.StringVar(value="gemini-3.5-flash-lite")
+        ttk.Entry(vrow, textvariable=self.vision_model_var, width=30).pack(side=tk.LEFT, padx=6)
         ttk.Label(vrow, text="   Heartbeat minutes (0 = off):").pack(side=tk.LEFT)
         self.vision_heartbeat_var = tk.StringVar(value="10")
         ttk.Spinbox(vrow, from_=0, to=120, textvariable=self.vision_heartbeat_var, width=5).pack(side=tk.LEFT, padx=6)
@@ -437,7 +437,7 @@ class VisaBotGUI:
             key = self.gemini_key_var.get().strip() or read_env(ENV_PATH).get("GEMINI_API_KEY", "")
             watcher = VisionWatcher(
                 enabled=True,
-                model=(self.vision_model_var.get().strip() or "gemini-2.5-flash"),
+                model=(self.vision_model_var.get().strip() or "gemini-3.5-flash-lite"),
                 api_key=key,
             )
             ok, detail = watcher.ping()
@@ -565,7 +565,7 @@ class VisaBotGUI:
         self.email_enabled_var.set(bool((cfg.get("email") or {}).get("enabled", True)))
         vis = cfg.get("vision") or {}
         self.vision_enabled_var.set(bool(vis.get("enabled", True)))
-        self.vision_model_var.set(str(vis.get("model", "gemini-2.5-flash")))
+        self.vision_model_var.set(str(vis.get("model", "gemini-3.5-flash-lite")))
         self.vision_heartbeat_var.set(str(vis.get("heartbeat_minutes", 10)))
         ag = cfg.get("agent") or {}
         self.agent_enabled_var.set(bool(ag.get("enabled", False)))

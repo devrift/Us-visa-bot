@@ -288,7 +288,9 @@ def test_agent_defaults_in_repo_config():
     assert cfg.agent_enabled is False           # opt-in by default
     assert cfg.agent_max_steps == 25
     assert cfg.agent_max_seconds == 240
-    print("  ok — repo config.yaml has safe agent defaults (disabled)")
+    assert cfg.agent_model == "gemini-4-hydrogen"
+    assert cfg.vision_model == "gemini-3.5-flash-lite"
+    print("  ok — repo config.yaml has safe agent defaults + smart model choices")
 
 
 def test_safety_decision_extraction():

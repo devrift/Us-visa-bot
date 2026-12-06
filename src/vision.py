@@ -67,10 +67,10 @@ class VisionWatcher:
     def __init__(
         self,
         enabled: bool = True,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         api_key: str | None = None,
     ) -> None:
-        self.model = model or "gemini-2.5-flash"
+        self.model = model or "gemini-3.5-flash-lite"
         self.api_key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
         self.client = None
         if not enabled:

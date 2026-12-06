@@ -59,9 +59,13 @@ so you get an email the moment the page shows something unexpected:
    ```yaml
    vision:
      enabled: true
-     model: "gemini-2.5-flash"
+     model: "gemini-3.5-flash-lite"
      heartbeat_minutes: 10   # 0 = only analyze during checks
    ```
+
+Default model: `gemini-3.5-flash-lite` ($0.30/$2.50 per 1M tokens, free tier) —
+plenty for "what is on this screen?" Choose `gemini-4-hydrogen` for a smarter
+(and still free-tier) classifier.
 
 **Honest limits**
 - It **detects and emails** — it does not click, cannot defeat anti-bot systems, and
@@ -75,6 +79,12 @@ so you get an email the moment the page shows something unexpected:
   URGENT 1-hour-hold email (`vision.analyze_on_failure`).
 
 ## Gemini Computer-Use agent (advanced, off by default)
+
+Default model: **`gemini-4-hydrogen`** — the best available blend of frontier IQ and
+token efficiency ($1.50/$7.50 per 1M tokens, free tier). Computer-Use-capable
+alternatives: `gemini-3.8-flash` ($0.75/$3.75, free tier), `gemini-3.5-flash-lite`
+($0.30/$2.50, free tier, max efficiency), `gemini-3-flash-preview` ($0.50/$3.00,
+free tier), or `gemini-4-argon` ($2/$10, paid, frontier) for genuinely hard pages.
 
 What you asked — Gemini looks at the screen **and acts on it** — is possible, and it's
 built in as a bounded fallback. This is the Computer-Use pattern:
@@ -102,8 +112,9 @@ full result emailed either way; dry_run disables it entirely.
 **Honest limits:**
 - It's slower and **far more token-hungry** than the watching/clicking bot — one full
   booking attempt can be ~25 API round-trips. Think of it as a power tool, not the default.
-- `gemini-2.5-computer-use-preview-10-2025` is the implemented (legacy) action set;
-  newer Computer-Use models use different action names and aren't wired up yet.
+- Uses the **Interactions API** with the Gemini 4 / 3.x action set (click, type,
+  press_key, hotkey, scroll, navigate, …). The old `gemini-2.5-computer-use-preview`
+  action set is NOT wired up; the configured model must support Computer Use.
 - **Success isn't guaranteed** — the portal may still move the goalposts, and Google
   itself recommends close supervision for this class of tool. Verify any booking the
   agent reports on the portal.
@@ -114,7 +125,7 @@ full result emailed either way; dry_run disables it entirely.
 ```yaml
 agent:
   enabled: true
-  model: "gemini-2.5-computer-use-preview-10-2025"
+  model: "gemini-4-hydrogen"
   max_steps: 25
   max_seconds: 240
 ```
