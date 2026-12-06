@@ -66,7 +66,8 @@ playwright install chromium
 | Key | What it does | Default |
 |---|---|---|
 | `consulates` | Posts to check, in any order. Bot picks the earliest date across all of them. | all 5 |
-| `date_range.earliest` / `.latest` | Only book within this window (`any` = open). Format `YYYY-MM-DD`. | `any` |
+| `date_range.earliest` / `.latest` | Only book within this window (`any` = open). Formats: `YYYY-MM-DD`, or relative `+90d` / `+6m` / `+1y` (computed from today at runtime). The bot always books the **earliest** slot inside the window and refuses anything newer than `latest`. | `any` |
+| `booking.max_scan_months` | How far ahead the calendar scan looks for slots. | `24` |
 | `schedule.check_minutes` | Minutes past each hour to check. | `[26, 30]` |
 | `booking.dry_run` | `true` = never clicks Book, only reports what it found. Great for a first run. | `false` |
 | `booking.allow_reschedule` | Move an existing appointment to an earlier date (uses your 1 free reschedule). | `true` |

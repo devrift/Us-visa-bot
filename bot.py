@@ -138,6 +138,7 @@ def self_test(cfg: Config) -> None:
     print(f"  Site        : {cfg.base_url}")
     print(f"  Consulates  : {', '.join(cfg.consulates)}")
     print(f"  Date range  : {cfg.earliest or 'any'}  ->  {cfg.latest or 'any'}")
+    print(f"  Scan ahead  : {cfg.max_scan_months} months")
     print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
     print(f"  Dry run     : {cfg.dry_run}")
     print(f"  Reschedule  : {'allowed (one free)' if cfg.allow_reschedule else 'disabled'}")

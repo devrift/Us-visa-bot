@@ -437,7 +437,7 @@ class USTravelDocs:
         """
         cfg = self.cfg
         found: set[date] = set()
-        max_months = 13
+        max_months = self.cfg.max_scan_months
 
         hard_stop = cfg.latest
         if stop_after and (hard_stop is None or stop_after < hard_stop):
@@ -648,7 +648,7 @@ class USTravelDocs:
         return None
 
     def _advance_to_month(self, target: date) -> None:
-        for _ in range(13):
+        for _ in range(self.cfg.max_scan_months):
             my = self._calendar_month_year()
             if my is None:
                 return

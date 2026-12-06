@@ -7,8 +7,9 @@ typed, validated Config object used across the bot.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -40,18 +41,54 @@ def normalize_consulate(name: str) -> str:
     )
 
 
-def parse_date_bound(value, *, name: str) -> date | None:
-    """Parse a date-range bound: 'any'/empty -> None, else YYYY-MM-DD."""
+def _add_months(d: date, months: int) -> date:
+    """Add months to a date, clamping the day to the target month's length."""
+    total = (d.year * 12 + (d.month - 1)) + months
+    year, month0 = divmod(total, 12)
+    month = month0 + 1
+    # Clamp day to last day of the resulting month.
+    if month == 12:
+        next_first = date(year + 1, 1, 1)
+    else:
+        next_first = date(year, month + 1, 1)
+    last_day = (next_first - timedelta(days=1)).day
+    return date(year, month, min(d.day, last_day))
+
+
+_RELATIVE_RE = re.compile(r"^\+(\d{1,5})([dmy])$", re.IGNORECASE)
+
+
+def parse_date_bound(value, *, name: str, today: date | None = None) -> date | None:
+    """Parse a date-range bound.
+
+    Accepts:
+      - 'any' / empty -> None (no limit)
+      - 'YYYY-MM-DD'   -> that exact date
+      - '+Nd'          -> today + N days   (e.g. '+90d')
+      - '+Nm'          -> today + N months (e.g. '+6m')
+      - '+Ny'          -> today + N years  (e.g. '+1y')
+    """
     if value is None:
         return None
     text = str(value).strip().lower()
     if text in ("", "any", "none", "null"):
         return None
+    if today is None:
+        today = date.today()
+    rel = _RELATIVE_RE.match(text)
+    if rel:
+        n, unit = int(rel.group(1)), rel.group(2).lower()
+        if unit == "d":
+            return today + timedelta(days=n)
+        if unit == "m":
+            return _add_months(today, n)
+        return _add_months(today, n * 12)
     try:
         return datetime.strptime(text, "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(
-            f"date_range.{name} must be 'any' or YYYY-MM-DD, got {value!r}"
+            f"date_range.{name} must be 'any', 'YYYY-MM-DD' or a relative "
+            f"value like '+90d'/'+6m'/'+1y', got {value!r}"
         ) from None
 
 
@@ -71,6 +108,7 @@ class Config:
     keep_monitoring_after_booking: bool
     max_attempts_per_check: int
     retry_delay_seconds: int
+    max_scan_months: int
     profile_dir: str
     headless: bool
     email_enabled: bool
@@ -149,6 +187,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         ),
         max_attempts_per_check=max(1, int(bk.get("max_attempts_per_check", 3))),
         retry_delay_seconds=max(0, int(bk.get("retry_delay_seconds", 8))),
+        max_scan_months=max(1, min(36, int(bk.get("max_scan_months", 24)))),
         profile_dir=str(
             os.environ.get("PROFILE_DIR", sess.get("profile_dir", "./profile"))
         ),

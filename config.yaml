@@ -20,10 +20,14 @@ consulates:
   - "Kolkata"
 
 # Acceptable interview date window (inclusive on both ends).
-# Use "any" for no limit on that side. Format: YYYY-MM-DD
+# Use "any" for no limit. Formats: YYYY-MM-DD, or relative: +90d, +6m, +1y
+# (relative is computed from TODAY at runtime, so it never goes stale).
+# NOTE: set to "any" per your choice — the bot books the earliest slot it
+# finds, even if it is far in the future. To refuse far-out bookings and
+# keep hunting instead, set latest to e.g. "+6m" (6 months from today).
 date_range:
-  earliest: "any"        # e.g. "2026-02-01"
-  latest: "any"          # e.g. "2026-06-30"
+  earliest: "any"        # e.g. "2026-02-01" or "+30d"
+  latest: "any"          # e.g. "2026-06-30" or "+6m"
 
 schedule:
   # Minutes past the hour when the bot checks for slots (local time).
@@ -46,6 +50,10 @@ booking:
   # After a successful booking, keep monitoring for an even earlier slot
   # (uses the single free reschedule, then stops).
   keep_monitoring_after_booking: true
+  # How far ahead the calendar scan will look for slots (months).
+  # 24 lets the bot see 1–2-year-out slots; raise it if the portal shows
+  # further, lower it to reduce page clicks.
+  max_scan_months: 24
   max_attempts_per_check: 3
   retry_delay_seconds: 8
 

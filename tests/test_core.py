@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from datetime import date, datetime
 
-from src.config import normalize_consulate, parse_date_bound
+from src.config import _add_months, normalize_consulate, parse_date_bound
 from src.scheduler import next_check_time, upcoming_checks
 from src.ustraveldocs import parse_any_date
 
@@ -80,6 +80,23 @@ def test_date_bounds():
     print("  ok — date range parsing")
 
 
+def test_relative_date_bounds():
+    today = date(2026, 12, 6)
+    assert parse_date_bound("+90d", name="latest", today=today) == date(2027, 3, 6)
+    assert parse_date_bound("+6m", name="latest", today=today) == date(2027, 6, 6)
+    assert parse_date_bound("+1y", name="latest", today=today) == date(2027, 12, 6)
+    # Month-end clamping
+    assert _add_months(date(2027, 1, 31), 1) == date(2027, 2, 28)
+    assert _add_months(date(2028, 1, 31), 1) == date(2028, 2, 29)  # leap year
+    assert _add_months(date(2026, 12, 15), 2) == date(2027, 2, 15)
+    try:
+        parse_date_bound("+6x", name="latest", today=today)
+        assert False, "bad unit should raise"
+    except ValueError:
+        pass
+    print("  ok — relative date bounds (+90d/+6m/+1y, month clamping)")
+
+
 def test_parse_any_date():
     assert parse_any_date("Appointment on 15-Mar-2026 at New Delhi") == date(2026, 3, 15)
     assert parse_any_date("consular: March 15, 2026") == date(2026, 3, 15)
@@ -93,5 +110,6 @@ if __name__ == "__main__":
     test_upcoming_checks()
     test_consulate_normalization()
     test_date_bounds()
+    test_relative_date_bounds()
     test_parse_any_date()
     print("\nAll tests passed.")
