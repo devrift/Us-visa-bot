@@ -114,6 +114,10 @@ class Config:
     vision_model: str
     vision_heartbeat_minutes: int
     vision_analyze_on_failure: bool
+    agent_enabled: bool
+    agent_model: str
+    agent_max_steps: int
+    agent_max_seconds: int
     profile_dir: str
     headless: bool
     email_enabled: bool
@@ -185,6 +189,17 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         vision_heartbeat = 10
     vision_heartbeat = max(0, min(120, vision_heartbeat))
 
+    ag = raw.get("agent", {}) or {}
+
+    def _clamp(value, default, lo, hi):
+        try:
+            return max(lo, min(hi, int(value)))
+        except (TypeError, ValueError):
+            return default
+
+    agent_max_steps = _clamp(ag.get("max_steps", 25), 25, 1, 60)
+    agent_max_seconds = _clamp(ag.get("max_seconds", 240), 240, 30, 900)
+
     return Config(
         base_url=base_url,
         login_url=login_url,
@@ -208,6 +223,10 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         vision_model=str(vis.get("model", "gemini-2.5-flash")),
         vision_heartbeat_minutes=vision_heartbeat,
         vision_analyze_on_failure=bool(vis.get("analyze_on_failure", True)),
+        agent_enabled=bool(ag.get("enabled", False)),
+        agent_model=str(ag.get("model", "gemini-2.5-computer-use-preview-10-2025")),
+        agent_max_steps=agent_max_steps,
+        agent_max_seconds=agent_max_seconds,
         profile_dir=str(
             os.environ.get("PROFILE_DIR", sess.get("profile_dir", "./profile"))
         ),

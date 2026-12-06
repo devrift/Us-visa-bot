@@ -83,6 +83,25 @@ vision:
   # to the URGENT email so you know exactly what the page shows.
   analyze_on_failure: true
 
+# ============================================================
+#  COMPUTER-USE AGENT (advanced, OFF by default) — Gemini drives
+#  the browser: screenshot -> model decides -> click -> repeat.
+#  Only used as a FALLBACK when the normal bot gets stuck on an
+#  unexpected page/modal (portal redesign, unknown state).
+#  Safety rails: allowlisted actions, portal-domain lock,
+#  safe keys only, captcha = abort + email, 3x-loop detection,
+#  step/time budgets. It never solves captchas and never knows
+#  your password. Uses WAY more tokens than the vision watcher.
+# ============================================================
+agent:
+  enabled: false
+  # Legacy Computer-Use model. (Action set implemented: click_at, hover_at,
+  # type_text_at, scroll_document, scroll_at, wait_5_seconds, key_combination,
+  # go_back/forward, navigate — search & drag_and_drop excluded.)
+  model: "gemini-2.5-computer-use-preview-10-2025"
+  max_steps: 25        # hard stop after N model actions
+  max_seconds: 240     # hard stop after N seconds
+
 session:
   # Browser profile folder — your login is stored here so you only
   # log in manually once (until the site expires the session).

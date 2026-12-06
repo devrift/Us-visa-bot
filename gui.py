@@ -246,6 +246,32 @@ class VisaBotGUI:
         self.gemini_status = tk.StringVar(value="")
         ttk.Label(gbtn, textvariable=self.gemini_status, foreground="#0a0").pack(side=tk.LEFT, padx=8)
 
+        # --- Computer-Use agent ------------------------------------------
+        af = ttk.LabelFrame(body, text="Computer-Use agent — Gemini drives the browser (advanced, OFF by default)")
+        af.pack(fill=tk.X, **pad)
+        ttk.Label(
+            af,
+            text="Fallback only: when the normal bot gets STUCK on an unexpected page/modal,\n"
+                 "Gemini's Computer-Use model takes over for a bounded number of steps.\n"
+                 "Locked to the portal domain · safe keys only · never solves captchas ·\n"
+                 "aborts + emails you on any confirmation prompt or 3x-loop.\n"
+                 "Uses many more tokens than the vision watcher.",
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10, pady=(6, 2))
+        self.agent_enabled_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            af, text="Enable agent fallback (deterministic flow stays the default)",
+            variable=self.agent_enabled_var,
+        ).pack(anchor=tk.W, padx=10, pady=(0, 4))
+        arow = ttk.Frame(af)
+        arow.pack(fill=tk.X, padx=10, pady=(0, 8))
+        ttk.Label(arow, text="Max steps:").pack(side=tk.LEFT)
+        self.agent_steps_var = tk.StringVar(value="25")
+        ttk.Spinbox(arow, from_=1, to=60, textvariable=self.agent_steps_var, width=5).pack(side=tk.LEFT, padx=6)
+        ttk.Label(arow, text="   Time limit (seconds):").pack(side=tk.LEFT, padx=(18, 0))
+        self.agent_seconds_var = tk.StringVar(value="240")
+        ttk.Spinbox(arow, from_=30, to=900, increment=30, textvariable=self.agent_seconds_var, width=6).pack(side=tk.LEFT, padx=6)
+
         # --- Email -----------------------------------------------------------
         ef = ttk.LabelFrame(body, text="Email alerts (Gmail App Password recommended)")
         ef.pack(fill=tk.X, **pad)
@@ -479,6 +505,9 @@ class VisaBotGUI:
             "vision_enabled": self.vision_enabled_var.get(),
             "vision_model": self.vision_model_var.get(),
             "vision_heartbeat_minutes": self.vision_heartbeat_var.get(),
+            "agent_enabled": self.agent_enabled_var.get(),
+            "agent_max_steps": self.agent_steps_var.get(),
+            "agent_max_seconds": self.agent_seconds_var.get(),
         }
         try:
             merged = apply_settings(load_settings(CONFIG_PATH), settings)
@@ -538,6 +567,10 @@ class VisaBotGUI:
         self.vision_enabled_var.set(bool(vis.get("enabled", True)))
         self.vision_model_var.set(str(vis.get("model", "gemini-2.5-flash")))
         self.vision_heartbeat_var.set(str(vis.get("heartbeat_minutes", 10)))
+        ag = cfg.get("agent") or {}
+        self.agent_enabled_var.set(bool(ag.get("enabled", False)))
+        self.agent_steps_var.set(str(ag.get("max_steps", 25)))
+        self.agent_seconds_var.set(str(ag.get("max_seconds", 240)))
         env = read_env(ENV_PATH)
         self.sender_var.set(env.get("EMAIL_SENDER", ""))
         self.recipient_var.set(env.get("EMAIL_RECIPIENT", ""))

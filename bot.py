@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from src.agent import BOOK_INTERVIEW_GOAL, GeminiPilot
 from src.browser import Browser
 from src.config import Config, load_config
 from src.logger import get_logger, setup_logging
@@ -131,6 +132,24 @@ def book_best_guarded(
         return None
 
 
+def build_agent_goal(cfg: Config) -> str:
+    date_range = f"{cfg.earliest or 'any'} → {cfg.latest or 'any'}"
+    consulates = ", ".join(cfg.consulates)
+    return BOOK_INTERVIEW_GOAL.format(date_range=date_range, consulates=consulates)
+
+
+def run_agent_fallback(site: USTravelDocs, cfg: Config, notifier: Notifier) -> bool:
+    """Bounded Gemini Computer-Use attempt after the deterministic flow is stuck."""
+    log.warning("Deterministic flow is stuck — launching the bounded Gemini agent…")
+    pilot = GeminiPilot(cfg, site.page, notifier)
+    result = pilot.run(build_agent_goal(cfg))
+    log.info(
+        "Agent finished: success=%s steps=%d reason=%s",
+        result.success, result.steps, result.reason,
+    )
+    return result.success
+
+
 def run_check(
     site: USTravelDocs,
     cfg: Config,
@@ -155,8 +174,12 @@ def run_check(
     except RateLimited:
         raise
     except SiteError as exc:
+        log.error("Navigation failed: %s", exc)
+        if cfg.agent_enabled and not cfg.dry_run:
+            run_agent_fallback(site, cfg, notifier)
+            # Whatever the agent did, the deterministic loop resumes next check.
+            return False
         run.consecutive_errors += 1
-        log.error("Navigation failed (%s): %s", run.consecutive_errors, exc)
         if run.consecutive_errors >= 3:
             notifier.error(f"Bot failed to reach the appointment page 3 times.\n\n{exc}")
             run.consecutive_errors = 0
@@ -248,6 +271,10 @@ def self_test(cfg: Config) -> None:
         f"(model={cfg.vision_model}, heartbeat={cfg.vision_heartbeat_minutes}m, "
         f"GEMINI_API_KEY {'set' if os.environ.get('GEMINI_API_KEY') else 'NOT set'})"
     )
+    print(
+        f"  Agent       : {'on (fallback on stuck page)' if cfg.agent_enabled else 'OFF'} "
+        f"(model={cfg.agent_model}, max_steps={cfg.agent_max_steps}, max_seconds={cfg.agent_max_seconds})"
+    )
     print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
     if cfg.jitter_seconds:
         print(f"  Jitter      : +0-{cfg.jitter_seconds}s random delay per check")
@@ -265,6 +292,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--config", default="config.yaml", help="Path to config file")
     p.add_argument("--check-only", action="store_true",
                    help="Run a single check after login, then exit")
+    p.add_argument("--agent-run", action="store_true",
+                   help="After login, let the bounded Gemini Computer-Use agent attempt one booking, then exit")
     p.add_argument("--self-test", action="store_true",
                    help="Validate config and print upcoming check times")
     p.add_argument("--headless", action="store_true",
@@ -307,6 +336,14 @@ def main() -> int:
 
             # Manual login (once; again only if the session expires).
             site.wait_for_login()
+
+            if args.agent_run:
+                result = GeminiPilot(cfg, site.page, notifier).run(build_agent_goal(cfg))
+                log.info(
+                    "Agent finished: success=%s steps=%d reason=%s",
+                    result.success, result.steps, result.reason,
+                )
+                return 0 if result.success else 1
 
             if args.check_only:
                 run_check(site, cfg, notifier, run, watcher)

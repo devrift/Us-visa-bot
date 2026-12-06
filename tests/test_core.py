@@ -16,6 +16,8 @@ from datetime import date, datetime
 from src.config import _add_months, normalize_consulate, parse_date_bound
 from src.scheduler import next_check_time, upcoming_checks
 from src.settings_io import apply_settings, parse_minutes, read_env, update_env
+from src.agent import AgentGuard, AgentGuardError, domains_from_base_url, safety_decision
+from src.config import load_config
 from src.ustraveldocs import parse_any_date
 from src.vision import VisionWatcher, _parse_response
 
@@ -215,6 +217,99 @@ def test_vision_parsing():
     print("  ok — vision response parsing (fences, case, garbage)")
 
 
+def test_agent_guard():
+    g = AgentGuard(1366, 850, ["ustraveldocs.com"])
+    # 0-1000 normalized coordinates → pixels, clipped to viewport
+    assert g.scale(0, 0) == (0, 0)
+    assert g.scale(1000, 1000) == (1365, 849)
+    assert g.scale(500, 500) == (683, 425)
+    assert g.scale(-50, -50) == (0, 0)
+    assert g.scale(10**9, 10**9) == (1365, 849)
+    try:
+        g.scale("a", 5)
+        assert False, "non-numeric coordinates should raise"
+    except AgentGuardError:
+        pass
+    # domain lock
+    assert g.check_navigate("https://www.ustraveldocs.com/in/login") is True
+    assert g.check_navigate("https://ustraveldocs.com/") is True
+    assert g.check_navigate("https://usvisascheduling.com/") is False
+    assert g.check_navigate("https://ustraveldocs.com.evil.com/") is False
+    assert g.check_navigate("https://evilustraveldocs.com/") is False
+    assert g.check_navigate("not a url") is False
+    g2 = AgentGuard(1366, 850, domains_from_base_url("https://www.usvisascheduling.com"))
+    assert g2.check_navigate("https://www.usvisascheduling.com/app") is True
+    # key combos
+    assert g.check_key_combination("Enter") is True
+    assert g.check_key_combination("ctrl+Enter") is True
+    assert g.check_key_combination("Control+Shift+Enter") is True
+    assert g.check_key_combination(["Shift", "Tab"]) is True
+    assert g.check_key_combination("Ctrl+W") is False      # closes tab — blocked
+    assert g.check_key_combination("Alt+F4") is False      # closes window — blocked
+    assert g.check_key_combination("w") is False           # bare letters — blocked
+    # loop detection
+    g3 = AgentGuard(100, 100, ["x.com"])
+    assert g3.record("click_at:1:1") is True
+    assert g3.record("click_at:1:1") is True
+    assert g3.record("click_at:1:1") is False              # 3rd identical → abort
+    g4 = AgentGuard(100, 100, ["x.com"])
+    assert g4.record("a") is True and g4.record("b") is True and g4.record("a") is True
+    # captcha abort
+    assert g4.abort_reason_for_page("Please verify you are human to continue") is not None
+    assert g4.abort_reason_for_page("Welcome back, dashboard") is None
+    print("  ok — agent guardrails (scale/clip, domain lock, safe keys, loop detect, captcha abort)")
+
+
+def test_agent_settings_roundtrip():
+    merged = apply_settings({}, {
+        "consulates": ["New Delhi"],
+        "check_minutes": "26",
+        "agent_enabled": True,
+        "agent_max_steps": 17,
+        "agent_max_seconds": 120,
+    })
+    assert merged["agent"]["enabled"] is True
+    assert merged["agent"]["max_steps"] == 17
+    assert merged["agent"]["max_seconds"] == 120
+    try:
+        apply_settings({}, {
+            "consulates": ["New Delhi"], "check_minutes": "26",
+            "agent_max_steps": 999,
+        })
+        assert False, "max_steps 999 should raise"
+    except ValueError:
+        pass
+    print("  ok — agent settings roundtrip + validation")
+
+
+def test_agent_defaults_in_repo_config():
+    repo = Path(__file__).resolve().parent.parent / "config.yaml"
+    cfg = load_config(repo)
+    assert cfg.agent_enabled is False           # opt-in by default
+    assert cfg.agent_max_steps == 25
+    assert cfg.agent_max_seconds == 240
+    print("  ok — repo config.yaml has safe agent defaults (disabled)")
+
+
+def test_safety_decision_extraction():
+    class _FC:
+        pass
+
+    class _Part:
+        pass
+
+    req = _Part()
+    req.function_call = _FC()
+    req.function_call.args = {"safety_decision": {"decision": "require_confirmation"}}
+    assert safety_decision(req) == "require_confirmation"
+
+    ok = _Part()
+    ok.function_call = _FC()
+    ok.function_call.args = {"x": 1, "y": 2}
+    assert safety_decision(ok) is None
+    print("  ok — safety_decision extraction (require_confirmation detected)")
+
+
 if __name__ == "__main__":
     test_next_check_time()
     test_upcoming_checks()
@@ -226,4 +321,8 @@ if __name__ == "__main__":
     test_apply_settings_roundtrip()
     test_update_env()
     test_vision_parsing()
+    test_agent_guard()
+    test_agent_settings_roundtrip()
+    test_agent_defaults_in_repo_config()
+    test_safety_decision_extraction()
     print("\nAll tests passed.")

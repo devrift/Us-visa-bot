@@ -74,6 +74,52 @@ so you get an email the moment the page shows something unexpected:
 - Mid-booking failures automatically attach Gemini's description of the screen to the
   URGENT 1-hour-hold email (`vision.analyze_on_failure`).
 
+## Gemini Computer-Use agent (advanced, off by default)
+
+What you asked — Gemini looks at the screen **and acts on it** — is possible, and it's
+built in as a bounded fallback. This is the Computer-Use pattern:
+
+```
+screenshot → Gemini decides → mouse/keyboard action → screenshot → repeat…
+```
+
+**When it runs** (both optional, both off unless you enable it):
+1. `agent.enabled: true` in `config.yaml` / GUI → it's used **only as a fallback**
+   when the normal deterministic flow gets *stuck* (e.g. portal shows an unknown
+   page/modal it doesn't recognize). The regular bot stays the default path.
+2. `python bot.py --agent-run` → one explicit booking attempt driven entirely by
+   the agent, then exits. For demos and testing.
+
+**Safety rails (not removable, by design):** allowlisted actions only; navigation
+locked to your portal domain; key combos limited to safe keys (no Ctrl+W / Alt+F4);
+0–1000 coordinates clipped into the viewport; **captcha/block page → immediate abort
++ email** (it never solves captchas and never knows your password); any
+`require_confirmation` safety decision from Gemini → abort + email, never auto-approved;
+3 identical actions in a row → abort; hard `max_steps` (default 25) and `max_seconds`
+(default 240) budgets; step-by-step screenshots saved under `screenshots/agent_*/`;
+full result emailed either way; dry_run disables it entirely.
+
+**Honest limits:**
+- It's slower and **far more token-hungry** than the watching/clicking bot — one full
+  booking attempt can be ~25 API round-trips. Think of it as a power tool, not the default.
+- `gemini-2.5-computer-use-preview-10-2025` is the implemented (legacy) action set;
+  newer Computer-Use models use different action names and aren't wired up yet.
+- **Success isn't guaranteed** — the portal may still move the goalposts, and Google
+  itself recommends close supervision for this class of tool. Verify any booking the
+  agent reports on the portal.
+- Whatever the agent does in your logged-in session is on your account — the rails
+  exist precisely because “do whatever” is the wrong mode for a visa booking.
+
+**Enable:** GUI → Settings → "Computer-Use agent" (off by default), or
+```yaml
+agent:
+  enabled: true
+  model: "gemini-2.5-computer-use-preview-10-2025"
+  max_steps: 25
+  max_seconds: 240
+```
+Uses the same `GEMINI_API_KEY` as the vision watcher.
+
 ## The easiest way: the GUI
 
 ```bash
@@ -206,6 +252,7 @@ src/
   scheduler.py       next :26/:30 check time math
   settings_io.py     GUI/test-shared: config + .env read/write (pure, no tkinter)
   vision.py          optional Gemini vision watcher (classify screen → alert)
+  agent.py           optional bounded Gemini Computer-Use agent (screen → action loop)
   ustraveldocs.py    login detection, navigation, calendar scan, booking, 1h-hold detection
   notifier.py        SMTP email alerts
   logger.py          console + logs/bot.log

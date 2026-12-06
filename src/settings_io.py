@@ -97,6 +97,21 @@ def apply_settings(raw: dict, s: dict) -> dict:
             )
         out["vision"] = vis
 
+    # Computer-Use agent
+    if any(k in s for k in ("agent_enabled", "agent_max_steps", "agent_max_seconds")):
+        ag = dict(out.get("agent") or {})
+        if "agent_enabled" in s:
+            ag["enabled"] = bool(s.get("agent_enabled"))
+        if "agent_max_steps" in s:
+            ag["max_steps"] = _int_in_range(
+                s.get("agent_max_steps", 25), "agent max steps", 1, 60
+            )
+        if "agent_max_seconds" in s:
+            ag["max_seconds"] = _int_in_range(
+                s.get("agent_max_seconds", 240), "agent max seconds", 30, 900
+            )
+        out["agent"] = ag
+
     # Booking
     bk = dict(out.get("booking") or {})
     bk["dry_run"] = bool(s.get("dry_run", False))
