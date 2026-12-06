@@ -12,12 +12,14 @@ Setup: see README.md. Edit config.yaml before first run.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import random
 import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from src.agent import BOOK_INTERVIEW_GOAL, GeminiPilot
 from src.browser import Browser
@@ -41,6 +43,7 @@ class RunState:
     rate_limit_alerted: bool = False
     consecutive_errors: int = 0
     vision_alert_at: dict = field(default_factory=dict)  # label -> epoch seconds
+    no_interview_alerted_at: float = 0.0
 
 
 def vision_screen_check(
@@ -132,6 +135,50 @@ def book_best_guarded(
         return None
 
 
+def _load_run_state(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _mark_reschedule_used(path: Path, from_date: str) -> None:
+    """Persist that the one free earlier-date reschedule was consumed.
+
+    Without this, restarting the bot would reset its memory and it could
+    move your appointment a second time — the second move is PAID.
+    """
+    data = _load_run_state(path)
+    data["reschedule_used"] = True
+    data["reschedule_used_at"] = datetime.now().isoformat(timespec="seconds")
+    data["reschedule_used_from"] = from_date
+    try:
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError as exc:
+        log.warning("Could not persist reschedule state to %s: %s", path, exc)
+
+
+def _maybe_notify_no_interview(cfg: Config, notifier: Notifier, run: RunState) -> None:
+    """Rate-limited heads-up that no interview date exists (yet)."""
+    hours = getattr(cfg, "no_interview_alert_hours", 24)
+    if hours <= 0:
+        return
+    now = time.time()
+    if now - run.no_interview_alerted_at < hours * 3600:
+        return
+    run.no_interview_alerted_at = now
+    notifier.send(
+        "[Visa Bot] No interview date yet — still hunting",
+        "The bot checked every consulate you selected and found NO interview "
+        "slot in your date range this time. It will keep checking at every "
+        "scheduled check-time.\n\n"
+        "No news + no booking alert = no slot found. You'll get another note "
+        f"at most every {hours} hours, an instant alert the moment a slot is "
+        "booked, and an URGENT alert if the bot ever needs you.",
+    )
+
+
 def build_agent_goal(cfg: Config) -> str:
     date_range = f"{cfg.earliest or 'any'} → {cfg.latest or 'any'}"
     consulates = ", ".join(cfg.consulates)
@@ -179,6 +226,7 @@ def run_check(
     notifier: Notifier,
     run: RunState,
     watcher: VisionWatcher | None = None,
+    state_path: Path | None = None,
 ) -> bool:
     """Perform one slot check. Returns True if the bot should stop."""
     gap = cfg.ofc_days_before_interview
@@ -224,25 +272,16 @@ def run_check(
         "booked" if consular_booked else "not booked", consular_date,
     )
 
-    # --- 1. Book OFC / biometrics if missing -------------------------------
-    if cfg.book_ofc and not ofc_booked:
-        # OFC must be at least `gap` days before the interview.
-        before = (
-            consular_date - timedelta(days=gap - 1) if consular_date else None
-        )
-        slot = book_best_guarded(site, cfg, notifier, "ofc", watcher, before=before)
-        if slot and not slot.confirmed:
-            return handle_unconfirmed(notifier, slot)
-        if slot:
-            notifier.booked("OFC / biometrics", slot.consulate, str(slot.day), "")
-            run.we_booked_ofc = True
-            ofc_booked = True
-            ofc_date = slot.day
-        else:
-            log.info("No OFC slots found this check.")
+    mode = (getattr(cfg, "booking_mode", "auto") or "auto").lower()
+    can_fresh = mode in ("auto", "fresh")           # may create NEW bookings
+    can_move_earlier = mode == "earlier" or (mode == "auto" and cfg.allow_reschedule)
+    booked_interview_now = False
+    log.info("Booking mode: %s", mode)
 
-    # --- 2. Book the consular interview if missing -------------------------
-    if not consular_booked:
+    # --- 1. Consular interview (fresh booking only) -------------------------
+    # Interview FIRST: the OFC/biometrics date is meaningless without an
+    # interview, and ustraveldocs releases both together if a hold expires.
+    if can_fresh and not consular_booked:
         # Interview must be at least `gap` days after the OFC.
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
         slot = book_best_guarded(site, cfg, notifier, "consular", watcher, after=after)
@@ -255,14 +294,43 @@ def run_check(
             run.we_booked_consular = True
             consular_booked = True
             consular_date = slot.day
+            booked_interview_now = True
             if not cfg.keep_monitoring_after_booking:
                 log.info("Booking complete — stopping (keep_monitoring_after_booking=false).")
                 return True
         else:
             log.info("No consular slots in the configured date range this check.")
+            _maybe_notify_no_interview(cfg, notifier, run)
 
-    # --- 3. Improve an existing appointment (one free reschedule) ----------
-    elif cfg.allow_reschedule and not run.reschedule_used and consular_date:
+    # --- 2. OFC / biometrics — only once the interview is secured ----------
+    if can_fresh and cfg.book_ofc and not ofc_booked:
+        if consular_booked and consular_date:
+            # OFC must be at least `gap` days BEFORE the interview.
+            before = consular_date - timedelta(days=gap - 1)
+            slot = book_best_guarded(site, cfg, notifier, "ofc", watcher, before=before)
+            if slot and not slot.confirmed:
+                return handle_unconfirmed(notifier, slot)
+            if slot:
+                notifier.booked("OFC / biometrics", slot.consulate, str(slot.day), "")
+                run.we_booked_ofc = True
+                ofc_booked = True
+                ofc_date = slot.day
+            else:
+                log.info("No OFC slots found this check.")
+        else:
+            log.info(
+                "Interview date not secured yet — NOT booking a standalone OFC "
+                "(it would be orphaned and useless without an interview)."
+            )
+
+    # --- 3. Move an existing appointment EARLIER (one free reschedule) ------
+    if (
+        consular_booked
+        and can_move_earlier
+        and not run.reschedule_used
+        and consular_date
+        and not booked_interview_now
+    ):
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
         # `before=consular_date` => only strictly EARLIER dates qualify.
         slot = book_best_guarded(
@@ -276,13 +344,15 @@ def run_check(
                 slot.consulate, str(slot.day), "",
             )
             run.reschedule_used = True
+            if state_path is not None:
+                _mark_reschedule_used(state_path, str(consular_date))
             log.info("Free reschedule used — stopping.")
             return True
         log.info("No earlier consular slot available this check.")
 
     # --- 4. Nothing left to do? --------------------------------------------
-    if consular_booked and not cfg.allow_reschedule:
-        log.info("Appointment already booked and rescheduling is disabled — stopping.")
+    if consular_booked and not can_move_earlier:
+        log.info("Appointment booked and moving it earlier is disabled for this mode — stopping.")
         return True
     if consular_booked and run.reschedule_used:
         return True
@@ -303,6 +373,17 @@ def self_test(cfg: Config) -> None:
     print(
         f"  Agent       : {'on (fallback on stuck page)' if cfg.agent_enabled else 'OFF'} "
         f"(model={cfg.agent_model}, max_steps={cfg.agent_max_steps}, max_seconds={cfg.agent_max_seconds})"
+    )
+    mode_desc = {
+        "auto": "book what's missing + one move to an earlier date",
+        "fresh": "NEW bookings only (existing appointment untouched)",
+        "earlier": "move an EXISTING appointment earlier only (no new bookings)",
+    }.get(cfg.booking_mode, cfg.booking_mode)
+    print(f"  Booking mode: {cfg.booking_mode} — {mode_desc}")
+    print(f"  No-interview alert: every {cfg.no_interview_alert_hours}h"
+          f"{' (off)' if cfg.no_interview_alert_hours == 0 else ''}")
+    print(
+        f"  Keep-alive  : {'every ~' + str(cfg.keepalive_minutes) + ' min (randomized x0.5-1.5)' if cfg.keepalive_minutes else 'OFF'}"
     )
     print(
         f"  WhatsApp    : {'on' if cfg.whatsapp_enabled else 'OFF'} "
@@ -354,6 +435,16 @@ def main() -> int:
     notifier = Notifier(cfg)
     watcher = VisionWatcher(enabled=cfg.vision_enabled, model=cfg.vision_model)
     run = RunState()
+    state_path = Path(args.config).resolve().with_name(".visa-bot-state.json")
+    state = _load_run_state(state_path)
+    if state.get("reschedule_used"):
+        run.reschedule_used = True
+        log.info(
+            "Earlier-date reschedule already used (marked %s) — the bot will not "
+            "move your appointment again. Delete %s only if no reschedule "
+            "actually happened.",
+            state.get("reschedule_used_at", "unknown"), state_path,
+        )
     backoff_until: datetime | None = None
 
     log.info("Starting US Visa Slot Bot")
@@ -379,12 +470,25 @@ def main() -> int:
                 return 0 if result.success else 1
 
             if args.check_only:
-                run_check(site, cfg, notifier, run, watcher)
+                run_check(site, cfg, notifier, run, watcher, state_path)
                 log.info("Check-only run finished.")
                 return 0
 
             last_heartbeat = time.monotonic()
             heartbeat_s = cfg.vision_heartbeat_minutes * 60
+
+            def _keepalive_interval() -> float:
+                base = cfg.keepalive_minutes * 60
+                return random.uniform(0.5, 1.5) * base if base > 0 else 0.0
+
+            last_keepalive = time.monotonic()
+            next_keepalive = _keepalive_interval()
+            if cfg.keepalive_minutes > 0:
+                log.info(
+                    "Keep-alive enabled — the bot will visit the dashboard like a "
+                    "person every ~%d min (randomized) so the session does not expire.",
+                    cfg.keepalive_minutes,
+                )
             if watcher.available() and heartbeat_s > 0:
                 log.info(
                     "Vision heartbeat every %d minute(s) while idling.",
@@ -394,7 +498,7 @@ def main() -> int:
             if cfg.check_on_start:
                 log.info("Running an immediate check (check_on_start=true)…")
                 try:
-                    if run_check(site, cfg, notifier, run, watcher):
+                    if run_check(site, cfg, notifier, run, watcher, state_path):
                         log.info("Bot finished.")
                         return 0
                 except RateLimited:
@@ -404,9 +508,11 @@ def main() -> int:
             while True:
                 now = datetime.now()
                 nxt = next_check_time(now, cfg.check_minutes)
+                in_backoff = False
                 if backoff_until and backoff_until > nxt:
                     nxt = backoff_until
                     backoff_until = None
+                    in_backoff = True
                 wait = seconds_until(nxt, datetime.now())
                 if cfg.jitter_seconds:
                     jitter = random.uniform(0, cfg.jitter_seconds)
@@ -431,11 +537,29 @@ def main() -> int:
                     ):
                         last_heartbeat = time.monotonic()
                         vision_screen_check(site, watcher, notifier, run, "heartbeat")
+                    if (
+                        not in_backoff
+                        and cfg.keepalive_minutes > 0
+                        and time.monotonic() - last_keepalive >= next_keepalive
+                    ):
+                        last_keepalive = time.monotonic()
+                        next_keepalive = _keepalive_interval()
+                        try:
+                            site.keepalive_visit()
+                        except SessionExpired:
+                            log.warning(
+                                "Keep-alive detected an expired session — "
+                                "alerting you and waiting for re-login."
+                            )
+                            notifier.session_expired()
+                            site.wait_for_login()
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning("Keep-alive visit failed (ignored): %s", exc)
 
                 log.info("=" * 60)
                 log.info("Running scheduled check…")
                 try:
-                    stop = run_check(site, cfg, notifier, run, watcher)
+                    stop = run_check(site, cfg, notifier, run, watcher, state_path)
                 except RateLimited:
                     backoff_until = datetime.now() + timedelta(minutes=20)
                     log.warning("Rate limited — backing off for 20 minutes.")

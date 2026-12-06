@@ -383,6 +383,101 @@ def test_whatsapp_builders_and_dispatch():
                 os.environ[k] = v
 
 
+def test_booking_mode_and_keepalive_config():
+    """booking.mode + no_interview_alert_hours + session.keepalive_minutes parse."""
+    import tempfile
+    import yaml as _yaml
+
+    base = {
+        "consulates": ["New Delhi"],
+        "date_range": {"earliest": "any", "latest": "any"},
+    }
+
+    def _load_with(booking=None, session=None):
+        raw = dict(base)
+        if booking is not None:
+            raw["booking"] = booking
+        if session is not None:
+            raw["session"] = session
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".yaml", delete=False, encoding="utf-8"
+        ) as fh:
+            _yaml.safe_dump(raw, fh)
+            path = fh.name
+        return load_config(path)
+
+    cfg = _load_with()  # defaults
+    assert cfg.booking_mode == "auto"
+    assert cfg.no_interview_alert_hours == 24
+    assert cfg.keepalive_minutes == 25
+
+    cfg = _load_with(booking={"mode": "earlier"}, session={"keepalive_minutes": 40})
+    assert cfg.booking_mode == "earlier"
+    assert cfg.keepalive_minutes == 40
+
+    for bad, msg in [("earlier2", "booking.mode"), ]:
+        try:
+            _load_with(booking={"mode": bad})
+            assert False, "bad mode must raise"
+        except ValueError as exc:
+            assert msg in str(exc)
+    try:
+        _load_with(booking={"mode": "AUTO".replace("AUTO", "fresh")})
+        pass
+    except ValueError:
+        assert False, "'fresh' must be accepted"
+
+    # keepalive clamps / out-of-range falls back to default
+    cfg = _load_with(session={"keepalive_minutes": 9999})
+    assert cfg.keepalive_minutes == 240
+    print("  ok — booking.mode / keepalive / no-interview alert parse & validate")
+
+
+def test_booking_mode_settings_roundtrip():
+    base = {"schedule": {"check_minutes": [26, 30]}}
+    merged = apply_settings(base, {
+        "consulates": ["Mumbai"],
+        "check_minutes": "26",
+        "booking_mode": "fresh",
+        "no_interview_alert_hours": 12,
+        "keepalive_minutes": 30,
+        "dry_run": False,
+    })
+    assert merged["booking"]["mode"] == "fresh"
+    assert merged["booking"]["no_interview_alert_hours"] == 12
+    assert merged["session"]["keepalive_minutes"] == 30
+    try:
+        apply_settings(base, {"consulates": ["Mumbai"], "booking_mode": "bogus"})
+        assert False, "bogus mode must raise"
+    except ValueError:
+        pass
+    print("  ok — GUI roundtrip for booking_mode / keepalive / alert hours")
+
+
+def test_reschedule_marker_persists():
+    """The one-free-reschedule marker must survive a simulated restart."""
+    import json
+    import tempfile
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    bot = _path = None
+    sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
+    import importlib
+    bot_mod = importlib.import_module("bot")
+
+    with tempfile.TemporaryDirectory() as td:
+        state_path = _Path(td) / ".visa-bot-state.json"
+        assert bot_mod._load_run_state(state_path) == {}
+        bot_mod._mark_reschedule_used(state_path, "2027-03-18")
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        assert data["reschedule_used"] is True
+        assert data["reschedule_used_from"] == "2027-03-18"
+        again = bot_mod._load_run_state(state_path)
+        assert again["reschedule_used"] is True
+    print("  ok — reschedule marker persists to .visa-bot-state.json")
+
+
 if __name__ == "__main__":
     test_next_check_time()
     test_upcoming_checks()
@@ -399,4 +494,7 @@ if __name__ == "__main__":
     test_agent_defaults_in_repo_config()
     test_safety_decision_extraction()
     test_whatsapp_builders_and_dispatch()
+    test_booking_mode_and_keepalive_config()
+    test_booking_mode_settings_roundtrip()
+    test_reschedule_marker_persists()
     print("\nAll tests passed.")

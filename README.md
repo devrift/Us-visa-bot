@@ -153,6 +153,77 @@ whatsapp:
 ```
 Secrets stay in `.env` — never in `config.yaml` or git.
 
+## Booking modes — new booking vs. moving an existing one
+
+`booking.mode` in `config.yaml` (or the **Booking mode** dropdown in the GUI)
+controls what the bot is allowed to touch:
+
+| mode | New bookings | Move existing appointment earlier | Use case |
+|---|---|---|---|
+| `auto` (default) | ✅ (interview first, then OFC) | ✅ once, only if strictly earlier (honors `allow_reschedule`) | "I'm not booked yet — get me anything, then pull it forward." |
+| `fresh` | ✅ only | ❌ never touches your appointment | "Leave my existing appointment alone; book me a new one." |
+| `earlier` | ❌ never | ✅ always (one free reschedule, strictly earlier only) | "I'm already booked — just grab me an earlier date." |
+
+Notes:
+
+- Whatever you pick, the bot books the **interview FIRST** and only then the
+  OFC/fingerprint appointment (it can't be tied to an interview otherwise —
+  and ustraveldocs holds/releases the two together, so an orphaned OFC is
+  worse than none).
+- The one **free reschedule is tracked in `.visa-bot-state.json`** next to
+  `config.yaml`, so restarting the bot can't make it spend your free move
+  twice. Never delete that file unless you're sure no reschedule happened.
+- The second reschedule costs a new MRV fee — the bot will never use it.
+
+## "What if I can't get an interview date?"
+
+Exact, boring-on-purpose behavior:
+
+1. **It keeps checking** at every `:26`/`:30` (or whatever you set) — slots
+   open and vanish constantly; "no date right now" just means "not this hour".
+2. **It does NOT book a standalone OFC** while no interview exists (an OFC
+   without an interview is a dead appointment that also consumes a biometrics
+   slot you might need).
+3. **You hear about it at most once every 24h** (`booking.no_interview_alert_hours`;
+   set to `0` for silence) — plus the instant email/WhatsApp alert the moment
+   something IS booked, and an URGENT alert if mid-booking action is needed.
+4. **If OFC gets booked but the interview still can't be found**, the OFC
+   stays booked (it's tied to your application) and the bot keeps hunting the
+   interview — you get the same 24h-cadence note, and an instant alert when
+   it lands.
+5. **If the page never shows a confirmation after Submit**, the bot STOPS and
+   asks you to verify manually — it will never retry and risk double-booking.
+6. If slots exist but outside your `date_range`, the bot won't grab them —
+   widen `date_range` (e.g. `latest: "+12m"`) if you'd rather take a far-out
+   date than wait forever.
+
+## Keeping the session alive & not looking like a bot
+
+ustraveldocs signs you out after a period of inactivity, and aggressive
+polling can get an account soft-blocked. What the bot does about it:
+
+- **Keep-alive visits** (`session.keepalive_minutes`, default 25): between
+  checks, the bot opens your dashboard like a person — random mouse moves,
+  small scrolls, **no clicks** — every `interval × 0.5–1.5` minutes
+  (25 → roughly every 12–37 minutes). Skipped automatically during a
+  rate-limit backoff. Set to `0` to disable.
+- **Randomized schedule**: `jitter_seconds` adds 0–N seconds of random drift
+  to every check; pick 4–6 checks/hour + 60–90s jitter instead of 2 sharp
+  ones for the least robotic pattern.
+- **Human-like pacing**: 1.5–4s random pauses between page actions, random
+  month-step delays while scanning calendars.
+- **Real headed Chrome** with your real profile — not headless, not a
+  fresh profile, not stealth patches pretending to be something else.
+- **Backs off** 20 minutes when the portal rate-limits, instead of pushing
+  harder.
+- **Never** solves captchas, never retries aggressively, never runs parallel
+  sessions, never auto-approves confirmation prompts on the Computer-Use
+  agent path.
+
+What the bot can't do: ustraveldocs can always change its detection, and no
+automation is invisible forever. If you ever see a block/captcha message,
+close the bot, solve it manually in the browser, and everything resumes.
+
 ## How do I know it works? (testing & rollout)
 
 Nobody can fake a real slot booking on demand — the honest way to verify this bot is a
@@ -221,8 +292,9 @@ YOU log in manually (username, password, captcha)  ← the only manual step
       ↓
 bot takes over: checks at :26 and :30 every hour
       ↓
-   OFC slot found?  → book it → email you
-   Interview slot found? → book it → email you → keep watching for an earlier date
+   Interview slot found? → book it (FIRST) → email/WhatsApp you
+   OFC slot found?      → book it → email/WhatsApp you
+   Already booked?      → watch for an earlier date (one free reschedule)
       ↓
 done (or stopped with Ctrl+C)
 ```
@@ -259,11 +331,14 @@ playwright install chromium
 | `vision.heartbeat_minutes` | Idle-time screen checks (screenshot + classify every N minutes). `0` = during checks only. | `10` |
 | `vision.analyze_on_failure` | Attach Gemini's description to the urgent mid-booking-failure email. | `true` |
 | `booking.dry_run` | `true` = never clicks Book, only reports what it found. Great for a first run. | `false` |
-| `booking.allow_reschedule` | Move an existing appointment to an earlier date (uses your 1 free reschedule). | `true` |
-| `booking.book_ofc` | Also book the biometrics appointment. | `true` |
+| `booking.mode` | `auto` = book missing + one earlier move · `fresh` = new bookings only · `earlier` = earlier move only. | `auto` |
+| `booking.allow_reschedule` | In `auto` mode, move an existing appointment to an earlier date (uses your 1 free reschedule, once per machine — see `.visa-bot-state.json`). | `true` |
+| `booking.no_interview_alert_hours` | While no interview date exists, alert at most this often (hours). `0` = never. | `24` |
+| `booking.book_ofc` | Also book the biometrics appointment (only after the interview is secured). | `true` |
 | `booking.ofc_days_before_interview` | Minimum days between OFC and interview. | `1` |
 | `booking.keep_monitoring_after_booking` | Keep watching for an earlier slot after booking. | `true` |
 | `session.headless` | `false` keeps the window visible so you can handle captcha. | `false` |
+| `session.keepalive_minutes` | Visit the dashboard like a person every N minutes (×0.5–1.5 jitter) so the session never expires; skipped during rate-limit backoffs. `0` = off. | `25` |
 | `site.base_url` / `login_url` | Change to `https://www.usvisascheduling.com` if your account lives on the newer portal. | ustraveldocs.com/in |
 
 ### 4. Email notifications (optional but recommended)

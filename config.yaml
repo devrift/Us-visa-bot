@@ -43,12 +43,26 @@ schedule:
   check_on_start: true
 
 booking:
+  # What the bot is allowed to do with your appointments. One of:
+  #   auto    = book what's missing (interview, then OFC) AND, once you hold
+  #             an appointment, move it to an earlier slot (one free
+  #             reschedule, then it stops). Good default.
+  #   fresh   = NEW bookings only — never touches an appointment you
+  #             already have. The move-to-earlier option is ignored.
+  #   earlier = never books anything new — ONLY moves an existing
+  #             appointment to a strictly earlier date. Good when you're
+  #             already booked and only want to pull it forward.
+  mode: "auto"
+  # If no INTERVIEW date is available, email/WhatsApp you at most this often
+  # (hours) so you know the bot is still hunting. 0 = never alert.
+  no_interview_alert_hours: 24
   # true = only look for slots, never click Book/Submit (safe for testing).
   dry_run: false
-  # If you already hold an appointment, allow the bot to move it to an
-  # EARLIER date when one appears.
+  # In mode "auto" (and "earlier"), allow moving an existing appointment
+  # to an EARLIER date. Ignored in mode "fresh".
   # WARNING: since Jan 2025 you get only ONE free reschedule per MRV fee.
-  # The bot will use it at most once, and only for a strictly earlier date.
+  # The bot uses it at most once per machine (tracked in
+  # .visa-bot-state.json), and only for a strictly earlier date.
   allow_reschedule: true
   # Also book the OFC / biometrics appointment if it is not booked yet.
   book_ofc: true
@@ -112,6 +126,12 @@ session:
   # Browser profile folder — your login is stored here so you only
   # log in manually once (until the site expires the session).
   profile_dir: "./profile"
+  # ustraveldocs signs you out after inactivity. When true, the bot visits
+  # your dashboard between checks like a person would (random mouse moves,
+  # small scrolls, no clicks) every (this value × 0.5–1.5) minutes — so the
+  # session doesn't expire and the traffic doesn't look robotic. 0 = off.
+  # Skipped automatically during a rate-limit backoff.
+  keepalive_minutes: 25
   # false = visible browser window (recommended: you can watch it work).
   headless: false
 

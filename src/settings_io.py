@@ -114,6 +114,24 @@ def apply_settings(raw: dict, s: dict) -> dict:
 
     # Booking
     bk = dict(out.get("booking") or {})
+    if "booking_mode" in s:
+        mode = str(s.get("booking_mode") or "auto").strip().lower()
+        if mode not in ("auto", "fresh", "earlier"):
+            raise ValueError(
+                f"booking mode {mode!r} — use 'auto', 'fresh' or 'earlier'"
+            )
+        bk["mode"] = mode
+    if "no_interview_alert_hours" in s:
+        bk["no_interview_alert_hours"] = _int_in_range(
+            s.get("no_interview_alert_hours", 24), "no-interview alert hours", 0, 168
+        )
+    # Session keep-alive
+    if "keepalive_minutes" in s:
+        sess = dict(out.get("session") or {})
+        sess["keepalive_minutes"] = _int_in_range(
+            s.get("keepalive_minutes", 25), "keep-alive minutes", 0, 240
+        )
+        out["session"] = sess
     bk["dry_run"] = bool(s.get("dry_run", False))
     bk["allow_reschedule"] = bool(s.get("allow_reschedule", True))
     bk["book_ofc"] = bool(s.get("book_ofc", True))

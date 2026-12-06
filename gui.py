@@ -182,9 +182,41 @@ class VisaBotGUI:
         ttk.Entry(jit_row, textvariable=self.jitter_var, width=8).pack(side=tk.LEFT, padx=8)
         ttk.Label(jit_row, text="(e.g. 90 → checks drift randomly by up to 1½ min)").pack(side=tk.LEFT)
 
+        # --- Session keep-alive -------------------------------------------
+        kf = ttk.LabelFrame(body, text="Keep session alive (ustraveldocs signs you out when idle)")
+        kf.pack(fill=tk.X, **pad)
+        ttk.Label(
+            kf,
+            text="Between checks the bot visits your dashboard like a person — random mouse\n"
+                 "moves and small scrolls, no clicks — so the session doesn't expire and the\n"
+                 "traffic doesn't look like a script. Skipped while you're rate-limited.",
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, padx=10, pady=(6, 2))
+        krow = ttk.Frame(kf)
+        krow.pack(fill=tk.X, padx=10, pady=(0, 8))
+        ttk.Label(krow, text="Visit interval (minutes, 0 = off):").pack(side=tk.LEFT)
+        self.keepalive_var = tk.StringVar(value="25")
+        ttk.Spinbox(krow, from_=0, to=240, textvariable=self.keepalive_var, width=6).pack(side=tk.LEFT, padx=6)
+        ttk.Label(krow, text="(25 → visits every ~12–37 min, randomized)").pack(side=tk.LEFT)
+
         # --- Booking behavior ----------------------------------------------
         bf = ttk.LabelFrame(body, text="Booking behavior")
         bf.pack(fill=tk.X, **pad)
+        mode_row = ttk.Frame(bf)
+        mode_row.pack(fill=tk.X, padx=10, pady=(8, 0))
+        ttk.Label(mode_row, text="Booking mode:").pack(side=tk.LEFT)
+        self.booking_mode_var = tk.StringVar(value="auto")
+        ttk.Combobox(
+            mode_row, textvariable=self.booking_mode_var,
+            values=["auto", "fresh", "earlier"], state="readonly", width=10,
+        ).pack(side=tk.LEFT, padx=8)
+        ttk.Label(
+            bf,
+            text="auto = book what's missing + honor the earlier-date checkbox below\n"
+                 "fresh = NEW booking only — never touches an appointment you already have\n"
+                 "earlier = move an existing appointment earlier only — never books anything new",
+            justify=tk.LEFT, foreground="#555",
+        ).pack(anchor=tk.W, padx=10, pady=(2, 0))
         cb_frame = ttk.Frame(bf)
         cb_frame.pack(fill=tk.X, padx=10, pady=6)
         self.dry_run_var = tk.BooleanVar(value=False)
@@ -195,7 +227,7 @@ class VisaBotGUI:
                         variable=self.dry_run_var).pack(anchor=tk.W, pady=1)
         ttk.Checkbutton(cb_frame, text="Also book OFC / fingerprint appointment",
                         variable=self.book_ofc_var).pack(anchor=tk.W, pady=1)
-        ttk.Checkbutton(cb_frame, text="If already booked: move ONCE to an earlier date (uses your 1 free reschedule)",
+        ttk.Checkbutton(cb_frame, text="(auto mode) If already booked: move ONCE to an earlier date (uses your 1 free reschedule)",
                         variable=self.allow_resched_var).pack(anchor=tk.W, pady=1)
         ttk.Checkbutton(cb_frame, text="After booking: keep watching for an even earlier slot",
                         variable=self.keep_mon_var).pack(anchor=tk.W, pady=1)
@@ -208,6 +240,11 @@ class VisaBotGUI:
         ttk.Label(num, text="   Months to look ahead in calendar:").pack(side=tk.LEFT, padx=(18, 0))
         self.scan_var = tk.StringVar(value="24")
         ttk.Spinbox(num, from_=1, to=36, textvariable=self.scan_var, width=5).pack(side=tk.LEFT, padx=6)
+        nr = ttk.Frame(bf)
+        nr.pack(fill=tk.X, padx=10, pady=(0, 8))
+        ttk.Label(nr, text="If no interview date exists, alert me at most every (hours, 0 = never):").pack(side=tk.LEFT)
+        self.no_int_var = tk.StringVar(value="24")
+        ttk.Spinbox(nr, from_=0, to=168, textvariable=self.no_int_var, width=5).pack(side=tk.LEFT, padx=6)
 
         # --- Vision (Gemini) -----------------------------------------------
         vf = ttk.LabelFrame(body, text="Vision watcher — the bot looks at the screen (optional, Gemini)")
@@ -591,6 +628,9 @@ class VisaBotGUI:
             "latest": self.latest_var.get(),
             "check_minutes": self.minutes_var.get(),
             "jitter_seconds": self.jitter_var.get(),
+            "booking_mode": self.booking_mode_var.get(),
+            "no_interview_alert_hours": self.no_int_var.get(),
+            "keepalive_minutes": self.keepalive_var.get(),
             "dry_run": self.dry_run_var.get(),
             "allow_reschedule": self.allow_resched_var.get(),
             "book_ofc": self.book_ofc_var.get(),
@@ -658,6 +698,10 @@ class VisaBotGUI:
         self.jitter_var.set(str(sched.get("jitter_seconds", 0)))
 
         bk = cfg.get("booking") or {}
+        sess = cfg.get("session") or {}
+        self.keepalive_var.set(str(sess.get("keepalive_minutes", 25)))
+        self.booking_mode_var.set(str(bk.get("mode", "auto")))
+        self.no_int_var.set(str(bk.get("no_interview_alert_hours", 24)))
         self.dry_run_var.set(bool(bk.get("dry_run", False)))
         self.allow_resched_var.set(bool(bk.get("allow_reschedule", True)))
         self.book_ofc_var.set(bool(bk.get("book_ofc", True)))

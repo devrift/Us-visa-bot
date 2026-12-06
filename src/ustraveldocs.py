@@ -10,6 +10,7 @@ page HTML under screenshots/ so the flow can be fixed quickly.
 
 from __future__ import annotations
 
+import random
 import re
 import time
 from dataclasses import dataclass, field
@@ -279,6 +280,42 @@ class USTravelDocs:
             "See screenshots/not_on_schedule_page.png — the page flow may "
             "differ from what the bot expects."
         )
+
+    def keepalive_visit(self) -> None:
+        """A lightweight, human-looking dashboard visit that keeps the
+        ustraveldocs session from expiring while the bot idles.
+
+        ustraveldocs signs users out after a period of inactivity. This
+        reloads the dashboard and moves the mouse / scrolls a little like
+        a person skimming the page. It never clicks anything transactional.
+        Skipped entirely during a rate-limit backoff. Raises SessionExpired
+        if the login is gone (so the caller can alert + wait for re-login).
+        """
+        page = self.page
+        try:
+            page.goto(self.cfg.base_url, wait_until="domcontentloaded", timeout=30_000)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Keep-alive visit could not load the page: %s", exc)
+            return
+        human_delay(1.5, 4.0)
+        try:
+            if not self.is_logged_in():
+                raise SessionExpired("Session expired — detected during keep-alive.")
+            vw = self.page.viewport_size or {"width": 1280, "height": 720}
+            for _ in range(random.randint(2, 4)):
+                x = random.uniform(vw["width"] * 0.15, vw["width"] * 0.85)
+                y = random.uniform(vw["height"] * 0.20, vw["height"] * 0.80)
+                page.mouse.move(x, y)
+                human_delay(0.4, 1.2)
+            page.mouse.wheel(0, random.randint(200, 520))
+            human_delay(1.0, 3.0)
+            page.mouse.wheel(0, -random.randint(120, 420))
+            human_delay(1.0, 2.5)
+            log.info("Keep-alive visit done — session kept warm.")
+        except SessionExpired:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Keep-alive interaction failed (ignored): %s", exc)
 
     def _looks_like_schedule_page(self) -> bool:
         text = self.body_text().lower()

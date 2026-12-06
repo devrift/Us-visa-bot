@@ -129,6 +129,9 @@ class Config:
     email_sender: str
     email_recipient: str
     email_password: str
+    booking_mode: str = "auto"  # auto | fresh | earlier
+    no_interview_alert_hours: int = 24
+    keepalive_minutes: int = 25
     raw: dict = field(default_factory=dict)
 
     def date_in_range(self, d: date) -> bool:
@@ -182,8 +185,25 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     if not 0 <= jitter <= 3600:
         raise ValueError("schedule.jitter_seconds must be 0-3600.")
 
+    def _clamp(value, default, lo, hi):
+        try:
+            return max(lo, min(hi, int(value)))
+        except (TypeError, ValueError):
+            return default
+
     bk = raw.get("booking", {}) or {}
     sess = raw.get("session", {}) or {}
+    booking_mode = str(bk.get("mode", "auto")).strip().lower()
+    if booking_mode not in ("auto", "fresh", "earlier"):
+        raise ValueError(
+            f"booking.mode must be 'auto', 'fresh' or 'earlier', got {booking_mode!r}. "
+            "auto = book missing + one earlier move; fresh = new bookings only; "
+            "earlier = move an existing appointment earlier only."
+        )
+    no_interview_alert_hours = _clamp(
+        bk.get("no_interview_alert_hours", 24), 24, 0, 168
+    )
+    keepalive_minutes = _clamp(sess.get("keepalive_minutes", 25), 25, 0, 240)
     em = raw.get("email", {}) or {}
     vis = raw.get("vision", {}) or {}
     try:
@@ -194,12 +214,6 @@ def load_config(path: str | Path = "config.yaml") -> Config:
 
     ag = raw.get("agent", {}) or {}
     wa = raw.get("whatsapp", {}) or {}
-
-    def _clamp(value, default, lo, hi):
-        try:
-            return max(lo, min(hi, int(value)))
-        except (TypeError, ValueError):
-            return default
 
     agent_max_steps = _clamp(ag.get("max_steps", 25), 25, 1, 60)
     agent_max_seconds = _clamp(ag.get("max_seconds", 240), 240, 30, 900)
@@ -231,6 +245,9 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         agent_model=str(ag.get("model", "gemini-4-hydrogen")),
         agent_max_steps=agent_max_steps,
         agent_max_seconds=agent_max_seconds,
+        booking_mode=booking_mode,
+        no_interview_alert_hours=no_interview_alert_hours,
+        keepalive_minutes=keepalive_minutes,
         whatsapp_enabled=bool(wa.get("enabled", False)),
         whatsapp_provider=str(wa.get("provider", "callmebot")).lower(),
         whatsapp_phone=str(wa.get("phone", "")).strip(),
