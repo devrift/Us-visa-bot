@@ -1,0 +1,165 @@
+"""Configuration loading and validation.
+
+Reads config.yaml (and optional overrides from .env) and exposes a
+typed, validated Config object used across the bot.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+# Canonical consulate names on ustraveldocs India, plus common aliases.
+CONSULATE_ALIASES = {
+    "new delhi": "New Delhi",
+    "delhi": "New Delhi",
+    "newdelhi": "New Delhi",
+    "mumbai": "Mumbai",
+    "bombay": "Mumbai",
+    "chennai": "Chennai",
+    "madras": "Chennai",
+    "hyderabad": "Hyderabad",
+    "kolkata": "Kolkata",
+    "calcutta": "Kolkata",
+}
+
+
+def normalize_consulate(name: str) -> str:
+    """Map a user-supplied consulate name to its canonical form."""
+    key = str(name).strip().lower()
+    if key in CONSULATE_ALIASES:
+        return CONSULATE_ALIASES[key]
+    raise ValueError(
+        f"Unknown consulate {name!r}. Valid options: "
+        + ", ".join(sorted(set(CONSULATE_ALIASES.values())))
+    )
+
+
+def parse_date_bound(value, *, name: str) -> date | None:
+    """Parse a date-range bound: 'any'/empty -> None, else YYYY-MM-DD."""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in ("", "any", "none", "null"):
+        return None
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError(
+            f"date_range.{name} must be 'any' or YYYY-MM-DD, got {value!r}"
+        ) from None
+
+
+@dataclass
+class Config:
+    base_url: str
+    login_url: str
+    consulates: list[str]
+    earliest: date | None
+    latest: date | None
+    check_minutes: list[int]
+    check_on_start: bool
+    dry_run: bool
+    allow_reschedule: bool
+    book_ofc: bool
+    ofc_days_before_interview: int
+    keep_monitoring_after_booking: bool
+    max_attempts_per_check: int
+    retry_delay_seconds: int
+    profile_dir: str
+    headless: bool
+    email_enabled: bool
+    smtp_host: str
+    smtp_port: int
+    email_sender: str
+    email_recipient: str
+    email_password: str
+    raw: dict = field(default_factory=dict)
+
+    def date_in_range(self, d: date) -> bool:
+        if self.earliest and d < self.earliest:
+            return False
+        if self.latest and d > self.latest:
+            return False
+        return True
+
+
+def load_config(path: str | Path = "config.yaml") -> Config:
+    load_dotenv()  # reads .env if present
+
+    cfg_path = Path(os.environ.get("CONFIG_PATH", path))
+    if not cfg_path.exists():
+        raise FileNotFoundError(
+            f"Config file not found: {cfg_path}. "
+            "Copy config.yaml from the repo and edit it."
+        )
+
+    with cfg_path.open("r", encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh) or {}
+
+    site = raw.get("site", {}) or {}
+    base_url = str(site.get("base_url", "https://www.ustraveldocs.com/in")).rstrip("/")
+    login_url = str(site.get("login_url", f"{base_url}/login"))
+
+    consulates_raw = raw.get("consulates") or []
+    if not consulates_raw:
+        raise ValueError("config.yaml: 'consulates' must list at least one consulate.")
+    consulates = [normalize_consulate(c) for c in consulates_raw]
+    # De-duplicate, keep order.
+    consulates = list(dict.fromkeys(consulates))
+
+    dr = raw.get("date_range", {}) or {}
+    earliest = parse_date_bound(dr.get("earliest", "any"), name="earliest")
+    latest = parse_date_bound(dr.get("latest", "any"), name="latest")
+    if earliest and latest and earliest > latest:
+        raise ValueError("date_range.earliest is after date_range.latest.")
+
+    sched = raw.get("schedule", {}) or {}
+    minutes = sched.get("check_minutes", [26, 30])
+    if not isinstance(minutes, list) or not minutes:
+        raise ValueError("schedule.check_minutes must be a non-empty list of minutes.")
+    check_minutes = sorted({int(m) for m in minutes})
+    for m in check_minutes:
+        if not 0 <= m <= 59:
+            raise ValueError(f"schedule.check_minutes values must be 0-59, got {m}.")
+
+    bk = raw.get("booking", {}) or {}
+    sess = raw.get("session", {}) or {}
+    em = raw.get("email", {}) or {}
+
+    return Config(
+        base_url=base_url,
+        login_url=login_url,
+        consulates=consulates,
+        earliest=earliest,
+        latest=latest,
+        check_minutes=check_minutes,
+        check_on_start=bool(sched.get("check_on_start", True)),
+        dry_run=bool(bk.get("dry_run", False)),
+        allow_reschedule=bool(bk.get("allow_reschedule", True)),
+        book_ofc=bool(bk.get("book_ofc", True)),
+        ofc_days_before_interview=int(bk.get("ofc_days_before_interview", 1)),
+        keep_monitoring_after_booking=bool(
+            bk.get("keep_monitoring_after_booking", True)
+        ),
+        max_attempts_per_check=max(1, int(bk.get("max_attempts_per_check", 3))),
+        retry_delay_seconds=max(0, int(bk.get("retry_delay_seconds", 8))),
+        profile_dir=str(
+            os.environ.get("PROFILE_DIR", sess.get("profile_dir", "./profile"))
+        ),
+        headless=bool(sess.get("headless", False)),
+        email_enabled=bool(em.get("enabled", True)),
+        smtp_host=str(em.get("smtp_host", "smtp.gmail.com")),
+        smtp_port=int(em.get("smtp_port", 587)),
+        email_sender=str(em.get("sender") or os.environ.get("EMAIL_SENDER", "")),
+        email_recipient=str(
+            em.get("recipient") or os.environ.get("EMAIL_RECIPIENT", "")
+        ),
+        email_password=str(os.environ.get("EMAIL_PASSWORD", "")),
+        raw=raw,
+    )

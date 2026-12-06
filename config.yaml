@@ -1,0 +1,67 @@
+# ============================================================
+#  US Visa Slot Bot — main configuration
+#  Edit this file, then run:  python bot.py
+# ============================================================
+
+site:
+  # ustraveldocs India. If your account is on the newer portal,
+  # change to: https://www.usvisascheduling.com
+  base_url: "https://www.ustraveldocs.com/in"
+  login_url: "https://www.ustraveldocs.com/in/login"
+
+# Consulates to try, in priority order.
+# The bot checks each one and books the EARLIEST date found across all of them.
+# Valid values: "New Delhi", "Mumbai", "Chennai", "Hyderabad", "Kolkata"
+consulates:
+  - "New Delhi"
+  - "Mumbai"
+  - "Chennai"
+  - "Hyderabad"
+  - "Kolkata"
+
+# Acceptable interview date window (inclusive on both ends).
+# Use "any" for no limit on that side. Format: YYYY-MM-DD
+date_range:
+  earliest: "any"        # e.g. "2026-02-01"
+  latest: "any"          # e.g. "2026-06-30"
+
+schedule:
+  # Minutes past the hour when the bot checks for slots (local time).
+  check_minutes: [26, 30]
+  # Run one check immediately after login, before waiting for :26/:30.
+  check_on_start: true
+
+booking:
+  # true = only look for slots, never click Book/Submit (safe for testing).
+  dry_run: false
+  # If you already hold an appointment, allow the bot to move it to an
+  # EARLIER date when one appears.
+  # WARNING: since Jan 2025 you get only ONE free reschedule per MRV fee.
+  # The bot will use it at most once, and only for a strictly earlier date.
+  allow_reschedule: true
+  # Also book the OFC / biometrics appointment if it is not booked yet.
+  book_ofc: true
+  # OFC must be at least this many days BEFORE the interview date.
+  ofc_days_before_interview: 1
+  # After a successful booking, keep monitoring for an even earlier slot
+  # (uses the single free reschedule, then stops).
+  keep_monitoring_after_booking: true
+  max_attempts_per_check: 3
+  retry_delay_seconds: 8
+
+session:
+  # Browser profile folder — your login is stored here so you only
+  # log in manually once (until the site expires the session).
+  profile_dir: "./profile"
+  # false = visible browser window (recommended: you can watch it work).
+  headless: false
+
+email:
+  enabled: true
+  smtp_host: "smtp.gmail.com"
+  smtp_port: 587
+  # Leave blank to read from .env (EMAIL_SENDER / EMAIL_RECIPIENT).
+  sender: ""
+  recipient: ""
+  # Password comes from .env -> EMAIL_PASSWORD
+  # (for Gmail use an App Password, NOT your normal password)

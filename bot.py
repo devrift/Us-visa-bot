@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""US Visa Slot Bot — autonomous ustraveldocs slot booking.
+
+Usage:
+    python bot.py                 # run the bot (manual login, then checks at :26/:30)
+    python bot.py --check-only    # log in, run ONE check, then exit (testing)
+    python bot.py --self-test     # validate config and print upcoming check times
+
+Setup: see README.md. Edit config.yaml before first run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from src.browser import Browser
+from src.config import Config, load_config
+from src.logger import get_logger, setup_logging
+from src.notifier import Notifier
+from src.scheduler import next_check_time, seconds_until, upcoming_checks
+from src.ustraveldocs import RateLimited, SessionExpired, SiteError, USTravelDocs
+
+log = get_logger()
+
+
+@dataclass
+class RunState:
+    """Memory of what this bot process has already done."""
+
+    we_booked_ofc: bool = False
+    we_booked_consular: bool = False
+    reschedule_used: bool = False
+    rate_limit_alerted: bool = False
+    consecutive_errors: int = 0
+
+
+def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState) -> bool:
+    """Perform one slot check. Returns True if the bot should stop."""
+    gap = cfg.ofc_days_before_interview
+
+    # --- Session -----------------------------------------------------------
+    try:
+        site.ensure_logged_in()
+    except SessionExpired:
+        log.warning("Session expired — alerting user and waiting for re-login.")
+        notifier.session_expired()
+        site.wait_for_login()
+
+    # --- Navigate ----------------------------------------------------------
+    try:
+        site.goto_appointment_page()
+    except RateLimited:
+        raise
+    except SiteError as exc:
+        run.consecutive_errors += 1
+        log.error("Navigation failed (%s): %s", run.consecutive_errors, exc)
+        if run.consecutive_errors >= 3:
+            notifier.error(f"Bot failed to reach the appointment page 3 times.\n\n{exc}")
+            run.consecutive_errors = 0
+        return False
+    run.consecutive_errors = 0
+
+    # --- Current state -----------------------------------------------------
+    state = site.read_appointment_state()
+    ofc_booked = state.ofc_booked or run.we_booked_ofc
+    consular_booked = state.consular_booked or run.we_booked_consular
+    ofc_date = state.ofc_date
+    consular_date = state.consular_date
+    log.info(
+        "Current appointments — OFC: %s (%s), Consular: %s (%s)",
+        "booked" if ofc_booked else "not booked", ofc_date,
+        "booked" if consular_booked else "not booked", consular_date,
+    )
+
+    # --- 1. Book OFC / biometrics if missing -------------------------------
+    if cfg.book_ofc and not ofc_booked:
+        # OFC must be at least `gap` days before the interview.
+        before = (
+            consular_date - timedelta(days=gap - 1) if consular_date else None
+        )
+        slot = site.book_best("ofc", before=before)
+        if slot:
+            notifier.booked("OFC / biometrics", slot.consulate, str(slot.day), "")
+            run.we_booked_ofc = True
+            ofc_booked = True
+            ofc_date = slot.day
+        else:
+            log.info("No OFC slots found this check.")
+
+    # --- 2. Book the consular interview if missing -------------------------
+    if not consular_booked:
+        # Interview must be at least `gap` days after the OFC.
+        after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
+        slot = site.book_best("consular", after=after)
+        if slot:
+            notifier.booked(
+                "Consular interview", slot.consulate, str(slot.day), ""
+            )
+            run.we_booked_consular = True
+            consular_booked = True
+            consular_date = slot.day
+            if not cfg.keep_monitoring_after_booking:
+                log.info("Booking complete — stopping (keep_monitoring_after_booking=false).")
+                return True
+        else:
+            log.info("No consular slots in the configured date range this check.")
+
+    # --- 3. Improve an existing appointment (one free reschedule) ----------
+    elif cfg.allow_reschedule and not run.reschedule_used and consular_date:
+        after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
+        # `before=consular_date` => only strictly EARLIER dates qualify.
+        slot = site.book_best("consular", after=after, before=consular_date)
+        if slot:
+            notifier.booked(
+                "Consular interview (rescheduled earlier)",
+                slot.consulate, str(slot.day), "",
+            )
+            run.reschedule_used = True
+            log.info("Free reschedule used — stopping.")
+            return True
+        log.info("No earlier consular slot available this check.")
+
+    # --- 4. Nothing left to do? --------------------------------------------
+    if consular_booked and not cfg.allow_reschedule:
+        log.info("Appointment already booked and rescheduling is disabled — stopping.")
+        return True
+    if consular_booked and run.reschedule_used:
+        return True
+    return False
+
+
+def self_test(cfg: Config) -> None:
+    print("Config OK\n")
+    print(f"  Site        : {cfg.base_url}")
+    print(f"  Consulates  : {', '.join(cfg.consulates)}")
+    print(f"  Date range  : {cfg.earliest or 'any'}  ->  {cfg.latest or 'any'}")
+    print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
+    print(f"  Dry run     : {cfg.dry_run}")
+    print(f"  Reschedule  : {'allowed (one free)' if cfg.allow_reschedule else 'disabled'}")
+    print(f"  Email       : {'on' if cfg.email_enabled else 'off'} "
+          f"({cfg.email_sender or 'sender not set'} -> {cfg.email_recipient or 'recipient not set'})")
+    print("\nUpcoming checks:")
+    for t in upcoming_checks(datetime.now(), cfg.check_minutes, count=6):
+        print(f"  {t:%Y-%m-%d %H:%M}")
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="US Visa Slot Bot")
+    p.add_argument("--config", default="config.yaml", help="Path to config file")
+    p.add_argument("--check-only", action="store_true",
+                   help="Run a single check after login, then exit")
+    p.add_argument("--self-test", action="store_true",
+                   help="Validate config and print upcoming check times")
+    p.add_argument("--headless", action="store_true",
+                   help="Run the browser headless (no manual login possible)")
+    return p.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    setup_logging()
+
+    try:
+        cfg = load_config(args.config)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"Config error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.headless:
+        cfg.headless = True
+
+    if args.self_test:
+        self_test(cfg)
+        return 0
+
+    notifier = Notifier(cfg)
+    run = RunState()
+    backoff_until: datetime | None = None
+
+    log.info("Starting US Visa Slot Bot")
+    log.info("Consulates: %s", ", ".join(cfg.consulates))
+    log.info("Date range: %s -> %s", cfg.earliest or "any", cfg.latest or "any")
+    log.info("Checks every hour at: %s", ", ".join(":" + str(m).zfill(2) for m in cfg.check_minutes))
+    if cfg.dry_run:
+        log.warning("DRY RUN is ON — the bot will look but never book.")
+
+    try:
+        with Browser(cfg) as browser:
+            site = USTravelDocs(browser.page, cfg)
+
+            # Manual login (once; again only if the session expires).
+            site.wait_for_login()
+
+            if args.check_only:
+                run_check(site, cfg, notifier, run)
+                log.info("Check-only run finished.")
+                return 0
+
+            if cfg.check_on_start:
+                log.info("Running an immediate check (check_on_start=true)…")
+                try:
+                    if run_check(site, cfg, notifier, run):
+                        log.info("Bot finished.")
+                        return 0
+                except RateLimited:
+                    backoff_until = datetime.now() + timedelta(minutes=20)
+                    log.warning("Rate limited — backing off for 20 minutes.")
+
+            while True:
+                now = datetime.now()
+                nxt = next_check_time(now, cfg.check_minutes)
+                if backoff_until and backoff_until > nxt:
+                    nxt = backoff_until
+                    backoff_until = None
+                wait = seconds_until(nxt, datetime.now())
+                log.info(
+                    "Next check at %s (in %.1f minutes). Bot is idling…",
+                    nxt.strftime("%H:%M"), wait / 60,
+                )
+                time.sleep(wait)
+
+                log.info("=" * 60)
+                log.info("Running scheduled check…")
+                try:
+                    stop = run_check(site, cfg, notifier, run)
+                except RateLimited:
+                    backoff_until = datetime.now() + timedelta(minutes=20)
+                    log.warning("Rate limited — backing off for 20 minutes.")
+                    if not run.rate_limit_alerted:
+                        notifier.error(
+                            "The portal is rate-limiting this account. "
+                            "The bot is backing off for 20 minutes. "
+                            "Avoid logging in manually during this time."
+                        )
+                        run.rate_limit_alerted = True
+                    continue
+                except KeyboardInterrupt:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - keep the bot alive
+                    run.consecutive_errors += 1
+                    log.exception("Unexpected error during check: %s", exc)
+                    if run.consecutive_errors >= 3:
+                        notifier.error(f"Bot hit 3 unexpected errors in a row.\n\n{exc}")
+                        run.consecutive_errors = 0
+                    continue
+                run.rate_limit_alerted = False
+
+                if stop:
+                    log.info("Bot finished — all done.")
+                    return 0
+    except KeyboardInterrupt:
+        log.info("Stopped by user (Ctrl+C).")
+        return 0
+    except SessionExpired as exc:
+        log.error("%s", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
