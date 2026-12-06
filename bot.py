@@ -12,6 +12,7 @@ Setup: see README.md. Edit config.yaml before first run.
 from __future__ import annotations
 
 import argparse
+import random
 import sys
 import time
 from dataclasses import dataclass
@@ -36,6 +37,39 @@ class RunState:
     reschedule_used: bool = False
     rate_limit_alerted: bool = False
     consecutive_errors: int = 0
+
+
+def book_best_guarded(
+    site: USTravelDocs,
+    cfg: Config,
+    notifier: Notifier,
+    section: str,
+    **kwargs,
+):
+    """book_best() that emails an URGENT warning if it blows up mid-booking.
+
+    ustraveldocs holds a picked slot for a limited time (~1 hour). If the bot
+    dies halfway through after selecting date/time, both the interview and the
+    OFC/fingerprint appointment can be released — so a human must jump in
+    before the hold expires.
+    """
+    try:
+        return site.book_best(section, **kwargs)
+    except RateLimited:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        notifier.send(
+            f"[Visa Bot] URGENT: finish your {section} booking NOW (1-hour hold)",
+            f"The bot failed partway through booking the {section} appointment:\n\n"
+            f"{exc}\n\n"
+            "If a date/time was selected on the portal, the slot is held only for "
+            "about an hour — and the interview + fingerprint (OFC) appointments may "
+            "BOTH be released if the hold expires.\n\n"
+            "OPEN THE BROWSER WINDOW IMMEDIATELY and either complete the booking "
+            "or release/cancel the selection manually.",
+        )
+        log.exception("Mid-booking failure for %s", section)
+        return None
 
 
 def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState) -> bool:
@@ -82,7 +116,7 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
         before = (
             consular_date - timedelta(days=gap - 1) if consular_date else None
         )
-        slot = site.book_best("ofc", before=before)
+        slot = book_best_guarded(site, cfg, notifier, "ofc", before=before)
         if slot:
             notifier.booked("OFC / biometrics", slot.consulate, str(slot.day), "")
             run.we_booked_ofc = True
@@ -95,7 +129,7 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
     if not consular_booked:
         # Interview must be at least `gap` days after the OFC.
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
-        slot = site.book_best("consular", after=after)
+        slot = book_best_guarded(site, cfg, notifier, "consular", after=after)
         if slot:
             notifier.booked(
                 "Consular interview", slot.consulate, str(slot.day), ""
@@ -113,7 +147,9 @@ def run_check(site: USTravelDocs, cfg: Config, notifier: Notifier, run: RunState
     elif cfg.allow_reschedule and not run.reschedule_used and consular_date:
         after = ofc_date + timedelta(days=gap - 1) if ofc_date else None
         # `before=consular_date` => only strictly EARLIER dates qualify.
-        slot = site.book_best("consular", after=after, before=consular_date)
+        slot = book_best_guarded(
+            site, cfg, notifier, "consular", after=after, before=consular_date
+        )
         if slot:
             notifier.booked(
                 "Consular interview (rescheduled earlier)",
@@ -140,6 +176,8 @@ def self_test(cfg: Config) -> None:
     print(f"  Date range  : {cfg.earliest or 'any'}  ->  {cfg.latest or 'any'}")
     print(f"  Scan ahead  : {cfg.max_scan_months} months")
     print(f"  Check times : every hour at {', '.join(':' + str(m).zfill(2) for m in cfg.check_minutes)}")
+    if cfg.jitter_seconds:
+        print(f"  Jitter      : +0-{cfg.jitter_seconds}s random delay per check")
     print(f"  Dry run     : {cfg.dry_run}")
     print(f"  Reschedule  : {'allowed (one free)' if cfg.allow_reschedule else 'disabled'}")
     print(f"  Email       : {'on' if cfg.email_enabled else 'off'} "
@@ -218,9 +256,14 @@ def main() -> int:
                     nxt = backoff_until
                     backoff_until = None
                 wait = seconds_until(nxt, datetime.now())
+                if cfg.jitter_seconds:
+                    jitter = random.uniform(0, cfg.jitter_seconds)
+                    wait += jitter
+                else:
+                    jitter = 0.0
                 log.info(
                     "Next check at %s (in %.1f minutes). Bot is idling…",
-                    nxt.strftime("%H:%M"), wait / 60,
+                    (nxt + timedelta(seconds=jitter)).strftime("%H:%M:%S"), wait / 60,
                 )
                 time.sleep(wait)
 

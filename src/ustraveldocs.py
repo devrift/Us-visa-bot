@@ -149,6 +149,24 @@ class USTravelDocs:
         if any(h in text for h in RATE_LIMIT_HINTS):
             raise RateLimited("Portal appears to be rate-limiting this account.")
 
+    def find_hold_notice(self) -> str | None:
+        """Return the on-page slot-hold / time-limit notice, if any.
+
+        ustraveldocs holds a chosen slot for a limited time (commonly ~1 hour).
+        If the user (or this bot) doesn't finish inside that window, the slot
+        is released — together with the paired OFC/fingerprint appointment.
+        """
+        text = self.body_text().lower()
+        for phrase in (
+            "one hour", "1 hour", "60 minute", "60-minute",
+            "held for", "hold expires", "expires in", "time limit",
+            "reservation", "will be released", "complete within",
+        ):
+            idx = text.find(phrase)
+            if idx != -1:
+                return " ".join(text[max(0, idx - 100): idx + 160].split())
+        return None
+
     def _first_visible(self, *locators: Locator) -> Locator | None:
         for loc in locators:
             try:
@@ -557,6 +575,7 @@ class USTravelDocs:
     def book_date(self, slot: Slot) -> bool:
         """Click a date, pick the earliest time, submit, verify confirmation."""
         cfg = self.cfg
+        t0 = time.time()
         log.info(
             "Attempting to book [%s] %s at %s (dry_run=%s)",
             slot.section, slot.day, slot.consulate, cfg.dry_run,
@@ -564,6 +583,12 @@ class USTravelDocs:
         if not self._click_date(slot.day):
             log.warning("Could not click date cell for %s", slot.day)
             return False
+
+        hold = self.find_hold_notice()
+        if hold:
+            log.warning(
+                "SLOT-HOLD notice shown by the portal (act fast): %s", hold
+            )
 
         if not self._pick_time_slot():
             log.warning("No time slot could be selected for %s", slot.day)
@@ -594,8 +619,15 @@ class USTravelDocs:
         human_delay(2.0, 4.0)
         text = self.body_text().lower()
         self._check_rate_limit(text)
+        hold = self.find_hold_notice()
+        if hold:
+            log.warning("SLOT-HOLD notice still visible after submit: %s", hold)
         ok = any(h in text for h in CONFIRM_HINTS)
         self.screenshot(f"booking_result_{slot.day}")
+        log.info(
+            "Booking attempt for %s finished in %.1fs (confirmed=%s)",
+            slot.day, time.time() - t0, ok,
+        )
         if ok:
             log.info("Booking CONFIRMED for %s at %s", slot.day, slot.consulate)
         else:

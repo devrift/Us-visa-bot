@@ -15,15 +15,46 @@ checks for open visa appointment slots on a fixed schedule and books them for yo
   once, and only to an *earlier* date
 
 > ⚠️ **Read this first**
+> - **1-hour slot hold.** When a slot is picked on the portal, it is held only for
+>   about an hour. If the pick is never confirmed, the portal releases it —
+>   **and the fingerprint (OFC) appointment with it**. This bot books in one fast
+>   pass (seconds), and detects the portal's hold warnings in the log; if the run
+>   ever fails *mid-booking* it sends you an **URGENT email** telling you to open the
+>   browser immediately and confirm/cancel manually before the hold expires.
+> - **Slots drop at random times** (bulk releases + people cancelling) — there is no
+>   fixed time to watch. 2 checks/hour is thin coverage. Prefer 4–6 checks/hour
+>   with a small random jitter (GUI presets built in). More checks = faster find,
+>   but slightly higher chance the portal flags the account.
 > - Since Jan 2025, a US Mission India appointment can be rescheduled **once** per MRV
 >   fee for free. A second change costs a new fee. The bot enforces this: it uses your
 >   one free reschedule at most once, only for a strictly earlier date.
 > - Booking an appointment you don't attend forfeits your fee. Make sure the date range
 >   you configure is realistic for you.
 > - Rapid automated traffic can get an account temporarily suspended on the portal.
->   Two checks per hour with human-like pacing is gentle, but use at your own risk.
+>   Human-like pacing (default 2/hour + no jitter is robotic — add jitter) is gentle,
+>   but use at your own risk.
 > - This is not legal/immigration advice. The portal's Terms of Service may restrict
 >   automation; you are responsible for how you use this.
+
+## The easiest way: the GUI
+
+```bash
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python gui.py                      # Windows: double-click run_gui.bat
+```
+
+No tkinter codes to learn — two tabs:
+
+- **Settings** — pick consulates (checkboxes), set the date range (with `+3m/+6m/+9m`
+  quick buttons), choose a check-time preset (**2×/4×/6× per hour** or custom minutes)
+  plus optional random jitter, toggle dry-run / OFC / reschedule / keep-watching,
+  set email + Gmail App Password (stored in `.env`, never in git), then
+  **Save settings** or **Validate config**.
+- **Run & Logs** — START BOT (a browser window opens for your manual login),
+  STOP, "Check once now", self-test, live output, open the logs/screenshots folders.
+
+Everything the GUI edits lives in `config.yaml` — the file below still works for
+anyone who prefers it.
 
 ## How it works
 
@@ -69,6 +100,7 @@ playwright install chromium
 | `date_range.earliest` / `.latest` | Only book within this window (`any` = open). Formats: `YYYY-MM-DD`, or relative `+90d` / `+6m` / `+1y` (computed from today at runtime). The bot always books the **earliest** slot inside the window and refuses anything newer than `latest`. | `any` |
 | `booking.max_scan_months` | How far ahead the calendar scan looks for slots. | `24` |
 | `schedule.check_minutes` | Minutes past each hour to check. | `[26, 30]` |
+| `schedule.jitter_seconds` | Adds a random 0..N second delay to each check so the bot doesn't poll at the same exact second every hour. | `0` |
 | `booking.dry_run` | `true` = never clicks Book, only reports what it found. Great for a first run. | `false` |
 | `booking.allow_reschedule` | Move an existing appointment to an earlier date (uses your 1 free reschedule). | `true` |
 | `booking.book_ofc` | Also book the biometrics appointment. | `true` |
@@ -123,16 +155,19 @@ python bot.py                      # full run
 
 ```
 bot.py               entry point: login → check loop → booking decisions
+gui.py               GUI control panel (settings + start/stop + live logs)
+run_gui.bat          Windows double-click launcher for the GUI
 config.yaml          your settings (consulates, dates, times, email)
 .env                 secrets (email password) — never commit this
 src/
   browser.py         Chromium via Playwright, persistent profile (./profile)
   config.py          load/validate config.yaml + .env overrides
   scheduler.py       next :26/:30 check time math
-  ustraveldocs.py    login detection, navigation, calendar scan, booking
+  settings_io.py     GUI/test-shared: config + .env read/write (pure, no tkinter)
+  ustraveldocs.py    login detection, navigation, calendar scan, booking, 1h-hold detection
   notifier.py        SMTP email alerts
   logger.py          console + logs/bot.log
-tests/test_core.py   unit tests for scheduler/config/parsing
+tests/test_core.py   unit tests for scheduler/config/parsing/settings/env
 ```
 
 ## Troubleshooting

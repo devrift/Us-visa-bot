@@ -32,6 +32,13 @@ date_range:
 schedule:
   # Minutes past the hour when the bot checks for slots (local time).
   check_minutes: [26, 30]
+  # Add a random 0..N-second delay to every scheduled check so the bot does
+  # not hit the portal at the exact same second every hour (pattern detection).
+  # Slots appear at RANDOM times (roughly a few times per hour), so consider
+  # checking 4-6x per hour with a jitter, e.g.
+  #   check_minutes: [2, 12, 22, 32, 42, 52]
+  #   jitter_seconds: 90
+  jitter_seconds: 0
   # Run one check immediately after login, before waiting for :26/:30.
   check_on_start: true
 

@@ -101,6 +101,7 @@ class Config:
     latest: date | None
     check_minutes: list[int]
     check_on_start: bool
+    jitter_seconds: int
     dry_run: bool
     allow_reschedule: bool
     book_ofc: bool
@@ -166,6 +167,10 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         if not 0 <= m <= 59:
             raise ValueError(f"schedule.check_minutes values must be 0-59, got {m}.")
 
+    jitter = int(sched.get("jitter_seconds", 0) or 0)
+    if not 0 <= jitter <= 3600:
+        raise ValueError("schedule.jitter_seconds must be 0-3600.")
+
     bk = raw.get("booking", {}) or {}
     sess = raw.get("session", {}) or {}
     em = raw.get("email", {}) or {}
@@ -178,6 +183,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         latest=latest,
         check_minutes=check_minutes,
         check_on_start=bool(sched.get("check_on_start", True)),
+        jitter_seconds=jitter,
         dry_run=bool(bk.get("dry_run", False)),
         allow_reschedule=bool(bk.get("allow_reschedule", True)),
         book_ofc=bool(bk.get("book_ofc", True)),

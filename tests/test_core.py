@@ -15,6 +15,7 @@ from datetime import date, datetime
 
 from src.config import _add_months, normalize_consulate, parse_date_bound
 from src.scheduler import next_check_time, upcoming_checks
+from src.settings_io import apply_settings, parse_minutes, read_env, update_env
 from src.ustraveldocs import parse_any_date
 
 
@@ -105,6 +106,76 @@ def test_parse_any_date():
     print("  ok — free-text date extraction")
 
 
+def test_parse_minutes():
+    assert parse_minutes("26, 30") == [26, 30]
+    assert parse_minutes("30 8 23, 8") == [8, 23, 30]  # dedupe + sort
+    assert parse_minutes("  0 ,59 ") == [0, 59]
+    for bad in ("", "abc", "60", "-1", "1.5"):
+        try:
+            parse_minutes(bad)
+            assert False, f"{bad!r} should raise"
+        except ValueError:
+            pass
+    print("  ok — check-minute parsing (dedupe/sort/range)")
+
+
+def test_apply_settings_roundtrip():
+    base = {
+        "site": {"base_url": "https://example.com"},
+        "schedule": {"check_minutes": [1], "check_on_start": False, "jitter_seconds": 5},
+    }
+    merged = apply_settings(base, {
+        "consulates": ["New Delhi", "Mumbai"],
+        "earliest": "+14d",
+        "latest": "+9m",
+        "check_minutes": "8, 23, 38, 53",
+        "jitter_seconds": 90,
+        "dry_run": True,
+        "allow_reschedule": False,
+        "book_ofc": True,
+        "keep_monitoring_after_booking": False,
+        "ofc_days_before_interview": 2,
+        "max_scan_months": 18,
+        "email_enabled": True,
+    })
+    assert merged["site"]["base_url"] == "https://example.com"  # preserved
+    assert merged["schedule"]["check_on_start"] is False        # preserved
+    assert merged["schedule"]["check_minutes"] == [8, 23, 38, 53]
+    assert merged["schedule"]["jitter_seconds"] == 90
+    assert merged["date_range"] == {"earliest": "+14d", "latest": "+9m"}
+    assert merged["booking"]["dry_run"] is True
+    assert merged["booking"]["allow_reschedule"] is False
+    assert merged["booking"]["ofc_days_before_interview"] == 2
+    assert merged["booking"]["max_scan_months"] == 18
+    assert merged["consulates"] == ["New Delhi", "Mumbai"]
+    try:
+        apply_settings(base, {"consulates": [], "check_minutes": "26"})
+        assert False, "empty consulates should raise"
+    except ValueError:
+        pass
+    print("  ok — settings roundtrip preserves unknown keys & validates")
+
+
+def test_update_env(tmp_path=None):
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / ".env"
+        p.write_text("EMAIL_SENDER=old@gmail.com\nCUSTOM_KEY=keep\n# comment\n", encoding="utf-8")
+        update_env(p, {"EMAIL_SENDER": "new@gmail.com", "EMAIL_PASSWORD": "secret123"})
+        vals = read_env(p)
+        assert vals["EMAIL_SENDER"] == "new@gmail.com"   # replaced
+        assert vals["EMAIL_PASSWORD"] == "secret123"     # added
+        assert vals["CUSTOM_KEY"] == "keep"              # preserved
+        # Updating again with only some keys keeps the others
+        update_env(p, {"EMAIL_PASSWORD": None})
+        vals = read_env(p)
+        assert vals["EMAIL_PASSWORD"] == "secret123"
+        assert vals["EMAIL_SENDER"] == "new@gmail.com"
+    print("  ok — .env update preserves unrelated keys")
+
+
 if __name__ == "__main__":
     test_next_check_time()
     test_upcoming_checks()
@@ -112,4 +183,7 @@ if __name__ == "__main__":
     test_date_bounds()
     test_relative_date_bounds()
     test_parse_any_date()
+    test_parse_minutes()
+    test_apply_settings_roundtrip()
+    test_update_env()
     print("\nAll tests passed.")
