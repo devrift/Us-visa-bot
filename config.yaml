@@ -1,0 +1,171 @@
+# ============================================================
+#  US Visa Slot Bot — main configuration
+#  Edit this file, then run:  python bot.py
+# ============================================================
+
+site:
+  # ustraveldocs India. If your account is on the newer portal,
+  # change to: https://www.usvisascheduling.com
+  base_url: "https://www.ustraveldocs.com/in"
+  login_url: "https://www.ustraveldocs.com/in/login"
+
+# Consulates to try, in priority order.
+# The bot checks each one and books the EARLIEST date found across all of them.
+# Valid values: "New Delhi", "Mumbai", "Chennai", "Hyderabad", "Kolkata"
+consulates:
+  - "New Delhi"
+  - "Mumbai"
+  - "Chennai"
+  - "Hyderabad"
+  - "Kolkata"
+
+# Acceptable interview date window (inclusive on both ends).
+# Use "any" for no limit. Formats: YYYY-MM-DD, or relative: +90d, +6m, +1y
+# (relative is computed from TODAY at runtime, so it never goes stale).
+# NOTE: set to "any" per your choice — the bot books the earliest slot it
+# finds, even if it is far in the future. To refuse far-out bookings and
+# keep hunting instead, set latest to e.g. "+6m" (6 months from today).
+date_range:
+  earliest: "any"        # e.g. "2026-02-01" or "+30d"
+  latest: "any"          # e.g. "2026-06-30" or "+6m"
+
+schedule:
+  # Minutes past the hour when the bot checks for slots (local time).
+  check_minutes: [26, 30]
+  # Add a random 0..N-second delay to every scheduled check so the bot does
+  # not hit the portal at the exact same second every hour (pattern detection).
+  # Slots appear at RANDOM times (roughly a few times per hour), so consider
+  # checking 4-6x per hour with a jitter, e.g.
+  #   check_minutes: [2, 12, 22, 32, 42, 52]
+  #   jitter_seconds: 90
+  jitter_seconds: 0
+  # Run one check immediately after login, before waiting for :26/:30.
+  check_on_start: true
+
+booking:
+  # What the bot is allowed to do with your appointments. One of:
+  #   auto    = book what's missing (interview, then OFC) AND, once you hold
+  #             an appointment, move it to an earlier slot (one free
+  #             reschedule, then it stops). Good default.
+  #   fresh   = NEW bookings only — never touches an appointment you
+  #             already have. The move-to-earlier option is ignored.
+  #   earlier = never books anything new — ONLY moves an existing
+  #             appointment to a strictly earlier date. Good when you're
+  #             already booked and only want to pull it forward.
+  mode: "auto"
+  # If no INTERVIEW date is available, email/WhatsApp you at most this often
+  # (hours) so you know the bot is still hunting. 0 = never alert.
+  no_interview_alert_hours: 24
+  # true = only look for slots, never click Book/Submit (safe for testing).
+  dry_run: false
+  # In mode "auto" (and "earlier"), allow moving an existing appointment
+  # to an EARLIER date. Ignored in mode "fresh".
+  # WARNING: since Jan 2025 you get only ONE free reschedule per MRV fee.
+  # The bot uses it at most once per machine (tracked in
+  # .visa-bot-state.json), and only for a strictly earlier date.
+  allow_reschedule: true
+  # Also book the OFC / biometrics appointment if it is not booked yet.
+  book_ofc: true
+  # OFC must be at least this many days BEFORE the interview date.
+  ofc_days_before_interview: 1
+  # After a successful booking, keep monitoring for an even earlier slot
+  # (uses the single free reschedule, then stops).
+  keep_monitoring_after_booking: true
+  # How far ahead the calendar scan will look for slots (months).
+  # 24 lets the bot see 1–2-year-out slots; raise it if the portal shows
+  # further, lower it to reduce page clicks.
+  max_scan_months: 24
+  max_attempts_per_check: 3
+  retry_delay_seconds: 8
+
+# ============================================================
+#  VISION WATCHER (optional) — "the bot watches the screen"
+#  Uses your Gemini API key to classify what the page SHOWS,
+#  so captcha/block pages, expired sessions, error modals and
+#  surprise slot openings get emailed to you even between checks.
+#  It NEVER solves captchas and never clicks based on vision.
+# ============================================================
+vision:
+  # Requires GEMINI_API_KEY in .env (free key: https://aistudio.google.com/apikey).
+  # If the key is missing this silently stays inactive — the bot works regardless.
+  enabled: true
+  # Token-cheap classifier — plenty smart for "what is on this screen".
+  # Free tier applies. Alternatives: gemini-4-hydrogen (free tier, smarter),
+  # gemini-3.8-flash, gemini-3.1-flash-lite.
+  model: "gemini-3.5-flash-lite"
+  # While the bot is idling between scheduled checks, take a screenshot and
+  # classify it every N minutes (0 = only analyze during checks).
+  heartbeat_minutes: 10
+  # On a mid-booking failure, attach a Gemini description of the screenshot
+  # to the URGENT email so you know exactly what the page shows.
+  analyze_on_failure: true
+
+# ============================================================
+#  COMPUTER-USE AGENT (advanced, OFF by default) — Gemini drives
+#  the browser: screenshot -> model decides -> click -> repeat.
+#  Only used as a FALLBACK when the normal bot gets stuck on an
+#  unexpected page/modal (portal redesign, unknown state).
+#  Safety rails: allowlisted actions, portal-domain lock,
+#  safe keys only, captcha = abort + email, 3x-loop detection,
+#  step/time budgets. It never solves captchas and never knows
+#  your password. Uses WAY more tokens than the vision watcher.
+# ============================================================
+agent:
+  enabled: false
+  # Computer-Use-capable models (Interactions API), best IQ/efficiency first:
+  #   gemini-4-hydrogen     $1.50/$7.50, free tier  <- default (smart + cheap)
+  #   gemini-3.8-flash      $0.75/$3.75, free tier  (previous-gen flash)
+  #   gemini-3.5-flash-lite $0.30/$2.50, free tier  (max efficiency, dumber)
+  #   gemini-3-flash-preview $0.50/$3.00, free tier (preview)
+  #   gemini-4-argon        $2.00/$10.00            (frontier, for very hard pages)
+  model: "gemini-4-hydrogen"
+  max_steps: 25        # hard stop after N model actions
+  max_seconds: 240     # hard stop after N seconds
+
+session:
+  # Browser profile folder — your login is stored here so you only
+  # log in manually once (until the site expires the session).
+  profile_dir: "./profile"
+  # ustraveldocs signs you out after inactivity. When true, the bot visits
+  # your dashboard between checks like a person would (random mouse moves,
+  # small scrolls, no clicks) every (this value × 0.5–1.5) minutes — so the
+  # session doesn't expire and the traffic doesn't look robotic. 0 = off.
+  # Skipped automatically during a rate-limit backoff.
+  keepalive_minutes: 25
+  # false = visible browser window (recommended: you can watch it work).
+  headless: false
+
+email:
+  enabled: true
+  smtp_host: "smtp.gmail.com"
+  smtp_port: 587
+  # Leave blank to read from .env (EMAIL_SENDER / EMAIL_RECIPIENT).
+  sender: ""
+  recipient: ""
+  # Password comes from .env -> EMAIL_PASSWORD
+  # (for Gmail use an App Password, NOT your normal password)
+
+# ============================================================
+#  WHATSAPP ALERTS (optional) — every email alert is mirrored
+#  to WhatsApp. Secrets go in .env (see .env.example).
+# ============================================================
+whatsapp:
+  enabled: false          # flip to true after setting provider + .env secrets
+  # callmebot (free, personal use — bot often at capacity),
+  # twilio (WhatsApp Sandbox or paid), meta (official Cloud API),
+  # webhook (any HTTP endpoint, POSTs {"text": ...})
+  provider: "callmebot"
+  # Your WhatsApp number INCLUDING country code, e.g. +9198XXXXXXXX
+  phone: ""
+
+# ============================================================
+#  TELEGRAM ALERTS (optional) — 100% FREE, official, unlimited
+#  Create a bot in 2 minutes: message @BotFather -> /newbot ->
+#  it replies with a TOKEN. Put the token in .env as
+#  TELEGRAM_BOT_TOKEN, send ANY message to your bot, then run
+#  `python bot.py --get-chat-id` (or the GUI's "Find my chat ID"
+#  button) and paste the numeric chat_id below. Done — ₹0 forever.
+# ============================================================
+telegram:
+  enabled: false
+  chat_id: ""

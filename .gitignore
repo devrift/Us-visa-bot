@@ -1,0 +1,21 @@
+# Secrets & local state
+.env
+profile/
+screenshots/
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Bot runtime state (one-free-reschedule marker) — never commit
+.visa-bot-state.json
