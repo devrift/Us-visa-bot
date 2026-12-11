@@ -459,11 +459,7 @@ def test_reschedule_marker_persists():
     """The one-free-reschedule marker must survive a simulated restart."""
     import json
     import tempfile
-    import sys as _sys
     from pathlib import Path as _Path
-
-    bot = _path = None
-    sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
     import importlib
     bot_mod = importlib.import_module("bot")
 

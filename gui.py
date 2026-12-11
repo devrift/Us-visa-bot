@@ -20,14 +20,25 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from src.settings_io import (
-    apply_settings,
-    load_settings,
-    parse_minutes,
-    read_env,
-    save_settings,
-    update_env,
-)
+try:
+    from src.settings_io import (
+        apply_settings,
+        load_settings,
+        read_env,
+        save_settings,
+        update_env,
+    )
+except ModuleNotFoundError as exc:
+    sys.stderr.write(
+        f"[Visa Bot] Missing dependency: {exc}\n\n"
+        "Downloaded from GitHub? Do this first:\n"
+        "  Windows:  double-click setup.bat   (or: py -3 -m venv .venv, .venv\\Scripts\\activate,\n"
+        "            pip install -r requirements.txt, playwright install chromium)\n"
+        "  Linux/macOS:  ./setup.sh          (or: python3 -m venv .venv && source .venv/bin/activate\n"
+        "            && pip install -r requirements.txt && playwright install chromium)\n\n"
+        "Then diagnose anything remaining with:  python check_setup.py\n"
+    )
+    sys.exit(2)
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.yaml"
@@ -57,7 +68,7 @@ def open_in_os(path: Path) -> bool:
 
 
 class VisaBotGUI:
-    def __init__(self, root: "tk.Tk") -> None:  # type: ignore[name-defined]
+    def __init__(self, root) -> None:
         import tkinter as tk
         from tkinter import ttk
 
@@ -716,7 +727,6 @@ class VisaBotGUI:
             messagebox.showerror("Visa Bot", f"Test email failed:\n{exc}")
 
     def _save(self) -> None:
-        import tkinter as tk
         from tkinter import messagebox
 
         consul = [name for name, var in self.consul_vars.items() if var.get()]
@@ -840,8 +850,17 @@ class VisaBotGUI:
 
 
 def main() -> None:
-    import tkinter as tk
-    from tkinter import ttk
+    try:
+        import tkinter as tk
+        from tkinter import ttk
+    except ModuleNotFoundError:
+        sys.stderr.write(
+            "[Visa Bot] tkinter is not installed.\n"
+            "  Windows/macOS: use the python.org installer (it includes tkinter).\n"
+            "  Ubuntu/Debian:  sudo apt install python3-tk\n"
+            "Then:  python gui.py\n"
+        )
+        sys.exit(2)
 
     root = tk.Tk()
     try:

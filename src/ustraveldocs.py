@@ -13,8 +13,8 @@ from __future__ import annotations
 import random
 import re
 import time
-from dataclasses import dataclass, field
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from playwright.sync_api import Locator, Page
@@ -238,7 +238,6 @@ class USTravelDocs:
     def goto_appointment_page(self) -> None:
         """Navigate from the dashboard to the appointment scheduling page."""
         self.ensure_logged_in()
-        page = self.page
 
         # If we are already on a scheduling page, stay put.
         if self._looks_like_schedule_page():
