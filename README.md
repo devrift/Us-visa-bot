@@ -343,6 +343,15 @@ macOS: `brew install python`. Linux: already there.
 
 ### 2. Install the bot
 
+One-shot (recommended):
+
+```bash
+# Windows:  setup.bat          (double-click or run it in a terminal)
+# Linux/macOS:  ./setup.sh
+```
+
+Or manually:
+
 ```bash
 git clone <this repo>
 cd Us-visa-bot
@@ -351,6 +360,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium
+```
+
+After any fresh download, run the built-in doctor — it prints exactly what's
+missing and the command that fixes it:
+
+```bash
+python check_setup.py
 ```
 
 ### 3. Configure `config.yaml`
@@ -404,6 +420,31 @@ python bot.py                      # full run
 `python bot.py --check-only` to do one check and exit, or
 `python bot.py --self-test` to verify config + see the next check times.
 
+## "I downloaded it from GitHub and it doesn't work"
+
+Run this and read the output — it checks Python, dependencies, Chromium,
+config.yaml, .env and writable folders:
+
+```bash
+python check_setup.py
+```
+
+The three classic causes (99% of "it doesn't work"):
+
+1. **Dependencies were never installed** — you get `ModuleNotFoundError`.
+   Fix: run `setup.bat` / `./setup.sh`, or `pip install -r requirements.txt`
+   inside the venv.
+2. **Chromium was never downloaded** — the bot starts then dies with
+   *"Executable doesn't exist"*. Fix: `playwright install chromium`
+   (Linux: also `playwright install-deps chromium`).
+3. **No `.env`** — the bot RUNS but email/WhatsApp/Telegram/Gemini stay off
+   (it logs the reason at startup). Fix: `cp .env.example .env` and fill it in.
+
+GUI-specific: Ubuntu/Debian need `sudo apt install python3-tk` for the window
+to open; Windows needs the python.org installer with "Add Python to PATH".
+`bot.py --self-test` validates your config; `check_setup.py` validates
+everything else. Both work without opening the browser.
+
 ## Prerequisites on your ustraveldocs account
 
 - Completed **DS-160** and a **paid MRV fee receipt** (scheduling is impossible without it)
@@ -425,6 +466,8 @@ python bot.py                      # full run
 bot.py               entry point: login → check loop → booking decisions
 gui.py               GUI control panel (settings + start/stop + live logs)
 run_gui.bat          Windows double-click launcher for the GUI
+setup.bat / setup.sh one-shot installer (venv + deps + Chromium + doctor)
+check_setup.py       fresh-download doctor — run it when anything breaks
 config.yaml          your settings (consulates, dates, times, email)
 .env                 secrets (email password) — never commit this
 src/
@@ -433,15 +476,31 @@ src/
   scheduler.py       next :26/:30 check time math
   settings_io.py     GUI/test-shared: config + .env read/write (pure, no tkinter)
   whatsapp.py        WhatsApp mirror of alerts (callmebot / twilio / meta / webhook)
+  telegram.py        Telegram alerts — 100% free, official, unlimited
   vision.py          optional Gemini vision watcher (classify screen → alert)
   agent.py           optional bounded Gemini Computer-Use agent (screen → action loop)
   ustraveldocs.py    login detection, navigation, calendar scan, booking, 1h-hold detection
-  notifier.py        SMTP email alerts
+  notifier.py        email + WhatsApp + Telegram fan-out (any one success is enough)
   logger.py          console + logs/bot.log
 tests/test_core.py   unit tests for scheduler/config/parsing/settings/env
 ```
 
 ## Troubleshooting
+
+**Nothing works at all / `ModuleNotFoundError`** → you skipped Setup step 2
+(or `playwright install chromium`). Run `python check_setup.py` — it prints the
+exact missing piece. Or just run `setup.bat` / `./setup.sh`.
+
+**Browser starts then immediately dies** ("Executable doesn't exist") →
+`playwright install chromium` inside the venv. Linux: also
+`playwright install-deps chromium` (needs sudo).
+
+**Bot runs but no alerts arrive** → `.env` is missing/incomplete — the startup
+log says which channel is off and why. Fill in `.env`, then use the GUI's
+"Send test email / WhatsApp / Telegram" buttons to confirm before the real run.
+
+**GUI window doesn't open (Linux)** → `sudo apt install python3-tk`, then
+`python gui.py`.
 
 **"Config error"** → fix the key it names in `config.yaml`, then `python bot.py --self-test`.
 

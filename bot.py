@@ -179,6 +179,30 @@ def _maybe_notify_no_interview(cfg: Config, notifier: Notifier, run: RunState) -
     )
 
 
+def _fatal_hint(exc: Exception) -> str | None:
+    """Translate the classic fresh-download failures into a fix."""
+    msg = str(exc).lower()
+    if "executable doesn't exist" in msg or "playwright install" in msg or "chrome-headless-shell" in msg:
+        return (
+            "\nChromium (Playwright) is not installed yet.\n"
+            "Fix:  playwright install chromium\n"
+            "  (Windows: .venv\\Scripts\\activate first, or just re-run setup.bat)\n"
+            "  (Linux:   source .venv/bin/activate  then: playwright install chromium)\n"
+            "Or run:  python check_setup.py   — it checks everything.\n"
+        )
+    if "shared libraries" in msg or "error while loading" in msg or "cannot open shared object" in msg:
+        return (
+            "\nChromium is installed but system libraries are missing.\n"
+            "Linux fix:  playwright install-deps chromium   (may need sudo)\n"
+        )
+    if "no module named" in msg:
+        return (
+            "\nA dependency is missing. Fix:  pip install -r requirements.txt\n"
+            "Or run:  python check_setup.py\n"
+        )
+    return None
+
+
 def build_agent_goal(cfg: Config) -> str:
     date_range = f"{cfg.earliest or 'any'} → {cfg.latest or 'any'}"
     consulates = ", ".join(cfg.consulates)
@@ -625,6 +649,12 @@ def main() -> int:
         return 0
     except SessionExpired as exc:
         log.error("%s", exc)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - last-resort friendly error
+        log.exception("Fatal error: %s", exc)
+        hint = _fatal_hint(exc)
+        if hint:
+            print(hint, file=sys.stderr)
         return 1
 
 
